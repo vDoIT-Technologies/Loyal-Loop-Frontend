@@ -1,0 +1,39 @@
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+/** All money is integer paise (PDF §8). Never floats in state. */
+export function formatPaise(paise: number, opts: { decimals?: boolean } = {}) {
+  const rupees = paise / 100;
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: opts.decimals ? 2 : 0,
+    minimumFractionDigits: opts.decimals ? 2 : 0,
+  }).format(rupees);
+}
+
+/** "349.50" -> 34950. Parses string input from forms into integer paise. */
+export function rupeesToPaise(input: string | number): number {
+  const s = String(input).trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return NaN;
+  const [r, p = ""] = s.split(".");
+  return Number(r) * 100 + Number(p.padEnd(2, "0"));
+}
+
+export function formatDate(iso: string, withTime = false) {
+  return new Date(iso).toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    ...(withTime ? { hour: "numeric", minute: "2-digit" } : { year: "numeric" }),
+  });
+}
+
+export function uuid() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}

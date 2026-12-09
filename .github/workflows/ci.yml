@@ -1,0 +1,46 @@
+name: frontend-ci
+on:
+  push: { branches: [dev, main] }
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - run: npm run build
+
+  deploy-dev:
+    # dev branch -> dev server over SSH (PDF §5 CI/CD)
+    if: github.ref == 'refs/heads/dev' && github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build
+        env: { VITE_API_URL: /api/v1, VITE_USE_MOCKS: "false" }
+      - name: Upload build to dev server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DEV_HOST }}
+          username: ${{ secrets.DEV_USER }}
+          key: ${{ secrets.DEV_SSH_KEY }}
+          source: dist/*
+          target: /srv/loyalloop/frontend
+          strip_components: 1
+      - name: Reload Nginx
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.DEV_HOST }}
+          username: ${{ secrets.DEV_USER }}
+          key: ${{ secrets.DEV_SSH_KEY }}
+          script: docker compose -f /srv/loyalloop/docker-compose.yml exec -T nginx nginx -s reload
