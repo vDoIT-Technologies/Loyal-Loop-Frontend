@@ -33,6 +33,7 @@ export default function Team() {
               <div key={s.id} className="flex items-center gap-3 rounded-lg border p-3">
                 <div className="grid size-9 place-items-center rounded-full bg-accent font-bold text-primary">{s.name[0]}</div>
                 <div className="flex-1"><div className="font-medium">{s.name}</div><div className="text-xs text-muted-foreground">{s.email} · {outletName(s.outlet_id)}</div></div>
+                {s.invite_expires_at && <Badge variant="warning">{Date.parse(s.invite_expires_at) > Date.now() ? "Invite pending" : "Invite expired"}</Badge>}
                 {!s.active && <Badge variant="outline">Disabled</Badge>}
                 <Switch checked={s.active} onCheckedChange={(v) => toggle.mutate({ id: s.id, active: v }, { onError: toastError })} />
               </div>

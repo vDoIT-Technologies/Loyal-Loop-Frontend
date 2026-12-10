@@ -21,11 +21,11 @@ customer pages and super-admin panel. Built to the LoyalLoop spec sheet.
 
 ```bash
 npm install
-cp .env.example .env          # VITE_USE_MOCKS=true runs with no backend
 npm run dev                   # http://localhost:5173
 ```
 
-With `VITE_USE_MOCKS=false`, `/api` is proxied to the Express backend on `:4000`.
+Runs on the in-browser mock API by default — no backend or `.env` needed.
+To use the real Express backend, start it on `:4000` and add `VITE_USE_MOCKS=false` to `.env`.
 
 | Demo login | Email / password |
 |---|---|
@@ -75,7 +75,30 @@ src/
 - **Wallet**: campaign blocked client-side warning + server-side hold; credit only via verified Razorpay webhook.
 - **AI** is behind a per-shop flag; the campaign builder works fully without it.
 
-## Backend endpoints expected
+## Database schema (= schema PDF)
 
-See the route table in `src/mocks/server.ts` (method + path + allowed roles) — it is the contract the Express API implements
-under `/api/v1`.
+| File | What it is |
+|---|---|
+| `db/schema.prisma` | PostgreSQL 16 schema for Prisma 6 — **21 tables + 18 enums, column-for-column with the schema PDF**. The backend repo uses this file. |
+| `db/migrations/0001_constraints.sql` | CHECK constraints, partial indexes, invoice sequence and append-only grants that Prisma can't express |
+| `src/types/db.ts` | TypeScript row type per table (shared by the API types and the mock backend) |
+| `src/api/types.ts` | API JSON = table columns minus secrets (`password_hash`, `google_sub`, `invite_token_hash`), with `logo_key → logo_url`, `pdf_key → pdf_url` |
+
+`src/mocks/schema.test.ts` parses `db/schema.prisma` and fails if any mock table's columns or enum values drift from it.
+
+## Mock backend → real API
+
+The app always talks HTTP to `/api/v1`. With mocks on (default), `fetch` is swapped for an in-browser backend that returns real
+`Response` objects; everything else (JSON, errors, Bearer token, 401 → refresh, Idempotency-Key) is the same code path.
+
+```
+src/mocks/
+  http.ts            (url, init) → Response   — auth, role check, transaction, JSON/CSV
+  routes.ts          every /api/v1 route: method + path + roles → service   ← the contract the Express API implements
+  router.ts          tiny router, HttpError
+  services/          auth · points · campaigns · billing · messaging (ConsoleProvider + Redis OTP) · reports · common
+  db/                store (21 PDF tables + Redis keys, localStorage) · seed · ops (ledger/wallet invariants) · util
+```
+
+**Going live:** set `VITE_USE_MOCKS=false` (and `VITE_API_URL` if the API isn't on `/api/v1`). No component or hook changes.
+Run `npm run gen:api` to regenerate types from the backend's OpenAPI doc.

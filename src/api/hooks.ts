@@ -2,9 +2,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, USE_MOCKS } from "./client";
 import type {
-  AuditLog, Campaign, CustomerMembershipView, DashboardStats, EarnInput, EarnResult, Invoice, LoyaltyRule, MemberRow,
-  MessageLog, Outlet, Plan, PlanCode, PointsLedger, PublicShop, Reward, Segment, SegmentKey, Session, Shop, SignupInput,
-  Subscription, User, WalletTransaction, WhatsAppTemplate, Membership,
+  AuditLog, Campaign, CustomerMembershipView, DashboardStats, EarnInput, EarnResult, LoyaltyRule, LoyaltyRuleInput, MemberRow,
+  MessageLog, Outlet, Plan, PlanCode, PlatformPricing, PointsLedger, PublicShop, Reward, Segment, SegmentKey, Session, Shop, SignupInput,
+  Subscription, SubscriptionView, TemplateStatus, TopupOrder, User, WalletView, WhatsAppTemplate, Membership,
 } from "./types";
 
 export const qk = {
@@ -60,7 +60,7 @@ export function useCreateOutlet() {
 export const useStaff = () => useQuery({ queryKey: qk.staff, queryFn: () => api.get<User[]>("/staff") });
 export function useInviteStaff() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { name: string; email: string; outlet_id: string }) => api.post<User & { invite_sent_to: string }>("/staff", b), onSuccess: () => inv(qk.staff, qk.audit) });
+  return useMutation({ mutationFn: (b: { name: string; email: string; outlet_id: string }) => api.post<User & { invite_sent_to: string; dev_invite_link?: string }>("/staff", b), onSuccess: () => inv(qk.staff, qk.audit) });
 }
 export function useToggleStaff() {
   const inv = useInvalidate();
@@ -69,7 +69,7 @@ export function useToggleStaff() {
 export const useRule = () => useQuery({ queryKey: qk.rule, queryFn: () => api.get<LoyaltyRule>("/loyalty-rule") });
 export function useSaveRule() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: Omit<LoyaltyRule, "shop_id">) => api.put<LoyaltyRule>("/loyalty-rule", b), onSuccess: () => inv(qk.rule, qk.audit) });
+  return useMutation({ mutationFn: (b: LoyaltyRuleInput) => api.put<LoyaltyRule>("/loyalty-rule", b), onSuccess: () => inv(qk.rule, qk.audit) });
 }
 export const useRewards = () => useQuery({ queryKey: qk.rewards, queryFn: () => api.get<Reward[]>("/rewards") });
 export function useSaveReward() {
@@ -88,7 +88,7 @@ export const useMember = (id: string) =>
 export const lookupMember = (phone: string) => api.get<MemberRow | null>("/members/lookup", { phone });
 export function useEnrol() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { phone_e164: string; name: string; birthday?: string; consent: boolean }) => api.post<MemberRow>("/members", b), onSuccess: () => inv(["members"], qk.dashboard) });
+  return useMutation({ mutationFn: (b: { phone_e164: string; name: string; birthday?: string }) => api.post<MemberRow>("/members", b), onSuccess: () => inv(["members"], qk.dashboard) });
 }
 /** Every earn carries an idempotency key: a retry (flaky wifi at the counter) never double-credits. */
 export function useEarn() {
@@ -131,13 +131,12 @@ export function useRetryCampaign() {
 export const aiWrite = (segment_key: SegmentKey, goal: string) => api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", { segment_key, goal });
 
 // ---------------- wallet & subscription
-export const useWallet = () =>
-  useQuery({ queryKey: qk.wallet, queryFn: () => api.get<{ balance_paise: number; pricing: { utility_paise: number; marketing_paise: number }; transactions: WalletTransaction[] }>("/wallet") });
+export const useWallet = () => useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet") });
 export function useTopup() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: async (amount_paise: number) => {
-      const order = await api.post<{ order_id: string; amount_paise: number; key_id: string }>("/wallet/topup", { amount_paise });
+      const order = await api.post<TopupOrder>("/wallet/topup", { amount_paise });
       await openRazorpayCheckout(order);
       return order;
     },
@@ -146,20 +145,22 @@ export function useTopup() {
 }
 /**
  * Real mode: loads Razorpay Checkout (test keys) and resolves on success; the wallet is credited by
- * the backend only when the signed `payment.captured` webhook arrives. Mock mode simulates that webhook.
+ * the backend only when the signed `payment.captured` webhook arrives (then the wallet query refetches).
+ * Mock mode: plays Razorpay's part — posts the same signed webhook to the mock backend.
  */
-async function openRazorpayCheckout(order: { order_id: string; amount_paise: number; key_id: string }) {
+async function openRazorpayCheckout(order: TopupOrder) {
   if (USE_MOCKS) {
     const payment_id = "pay_test_" + Math.random().toString(36).slice(2, 12);
-    const { mockFetch } = await import("@/mocks/server");
-    await mockFetch("POST", "/webhooks/razorpay", { event_id: "evt_" + payment_id, order_id: order.order_id, payment_id }, { "X-Razorpay-Signature": "valid-test-signature" });
+    await api.post("/webhooks/razorpay",
+      { event: "payment.captured", payload: { payment: { entity: { id: payment_id, order_id: order.razorpay_order_id, amount: order.amount_paise, status: "captured" } } } },
+      { headers: { "X-Razorpay-Signature": "valid-test-signature", "X-Razorpay-Event-Id": "evt_" + payment_id } });
     return;
   }
   await new Promise<void>((res, rej) => {
     const s = document.createElement("script");
     s.src = "https://checkout.razorpay.com/v1/checkout.js";
     s.onload = () => {
-      const rz = new (window as any).Razorpay({ key: order.key_id, order_id: order.order_id, amount: order.amount_paise, currency: "INR", name: "LoyalLoop", description: "Message wallet top-up", handler: () => res(), modal: { ondismiss: () => rej(new Error("Payment cancelled")) } });
+      const rz = new (window as any).Razorpay({ key: order.key_id, order_id: order.razorpay_order_id, amount: order.amount_paise, currency: "INR", name: "LoyalLoop", description: "Message wallet top-up", handler: () => res(), modal: { ondismiss: () => rej(new Error("Payment cancelled")) } });
       rz.open();
     };
     s.onerror = () => rej(new Error("Could not load Razorpay"));
@@ -167,7 +168,7 @@ async function openRazorpayCheckout(order: { order_id: string; amount_paise: num
   });
 }
 export const usePlans = () => useQuery({ queryKey: qk.plans, queryFn: () => api.get<Plan[]>("/plans") });
-export const useSubscription = () => useQuery({ queryKey: qk.subscription, queryFn: () => api.get<{ subscription: Subscription; invoices: Invoice[]; outlets: number }>("/subscription") });
+export const useSubscription = () => useQuery({ queryKey: qk.subscription, queryFn: () => api.get<SubscriptionView>("/subscription") });
 export function useChangePlan() {
   const inv = useInvalidate();
   return useMutation({ mutationFn: (plan: PlanCode) => api.post<Subscription>("/subscription/change", { plan }), onSuccess: () => inv(qk.subscription, qk.shop, qk.audit) });
@@ -196,21 +197,22 @@ export function useAdminUpdateShop() {
   const inv = useInvalidate();
   return useMutation({ mutationFn: ({ id, ...b }: { id: string; status?: Shop["status"]; ai_enabled?: boolean }) => api.patch<Shop>(`/admin/shops/${id}`, b), onSuccess: () => inv(qk.adminShops) });
 }
-export const useAdminPricing = () => useQuery({ queryKey: qk.adminPricing, queryFn: () => api.get<{ pricing: { utility_paise: number; marketing_paise: number; authentication_paise: number }; plans: Plan[] }>("/admin/pricing") });
+export const useAdminPricing = () => useQuery({ queryKey: qk.adminPricing, queryFn: () => api.get<{ pricing: PlatformPricing; plans: Plan[] }>("/admin/pricing") });
 export function useSaveAdminPricing() {
   const inv = useInvalidate();
   return useMutation({ mutationFn: (b: { pricing?: object; plans?: Plan[] }) => api.put("/admin/pricing", b), onSuccess: () => inv(qk.adminPricing, qk.plans) });
 }
 export function useSetTemplateStatus() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { id: string; status: "approved" | "pending" }) => api.patch(`/admin/templates/${b.id}`, { status: b.status }), onSuccess: () => inv(qk.templates) });
+  return useMutation({ mutationFn: (b: { id: string; status: TemplateStatus }) => api.patch(`/admin/templates/${b.id}`, { status: b.status }), onSuccess: () => inv(qk.templates) });
 }
 
 // ---------------- dev tools (ConsoleProvider inbox etc.)
 export type InboxMessage = MessageLog & { shop_name: string };
 export const useDevInbox = () => useQuery({ queryKey: qk.inbox, queryFn: () => api.get<InboxMessage[]>("/dev/inbox"), refetchInterval: (q) => (q.state.error ? false : 2000), retry: false });
 export const devApi = {
-  inbound: (from: string, text: string) => api.post<{ opted_out?: number }>("/dev/inbound", { from, text }),
+  /** Simulates Meta's inbound-message webhook (a customer replying on WhatsApp). */
+  inbound: (from: string, text: string) => api.post<{ opted_out?: number }>("/webhooks/whatsapp", { type: "message", event_id: "evt_in_" + Date.now(), from, text }),
   expire: () => api.post<{ expired_entries: number }>("/dev/jobs/expire-points"),
   birthdays: () => api.post<{ birthday_bonuses: number }>("/dev/jobs/birthdays"),
   reset: () => api.post("/dev/reset"),

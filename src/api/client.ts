@@ -1,22 +1,29 @@
 /**
- * Typed fetch client.
- * - Access token (JWT) kept in memory (+ sessionStorage for reload); refresh token lives in an
- *   httpOnly cookie set by the backend (PDF §5 Auth) — we call /auth/refresh on 401 once.
- * - VITE_USE_MOCKS=true routes every call to the in-browser mock API so the UI runs with no backend.
+ * Typed fetch client — ONE code path for the mock backend and the real Express API.
+ *
+ *   VITE_USE_MOCKS (default true) → `fetch` is swapped for the in-browser mock backend (src/mocks/http.ts),
+ *                                   which returns real `Response` objects from the same /api/v1 routes.
+ *   VITE_USE_MOCKS=false           → real `fetch` to VITE_API_URL (Vite proxies /api → :4000 in dev).
+ *
+ * Everything else — JSON parsing, {code,message} errors, Bearer token, 401 → /auth/refresh retry,
+ * Idempotency-Key — is identical, so going live is a single env change.
  */
 import { ApiError } from "./types";
 
 const BASE = import.meta.env.VITE_API_URL ?? "/api/v1";
-// Mock API is the default so `npm run dev` works with zero setup.
-// Set VITE_USE_MOCKS=false (in .env) only when the Express backend is running on :4000.
 export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS !== "false" || import.meta.env.MODE === "preview";
 
-const TOKEN_KEY = "ll.token";
-let accessToken: string | null = safeGet(TOKEN_KEY);
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+let mockFetchPromise: Promise<FetchLike> | null = null;
+const transport: FetchLike = (input, init) => {
+  if (!USE_MOCKS) return fetch(input, init);
+  mockFetchPromise ??= import("@/mocks/http").then((m) => m.mockFetch as FetchLike); // mock code is lazy-loaded, never in the prod bundle path
+  return mockFetchPromise.then((f) => f(input, init));
+};
 
-function safeGet(k: string) {
-  try { return sessionStorage.getItem(k); } catch { return null; }
-}
+// ── access token: memory + sessionStorage (refresh token is an httpOnly cookie set by the API) ──
+const TOKEN_KEY = "ll.token";
+let accessToken: string | null = (() => { try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; } })();
 export function setAccessToken(t: string | null) {
   accessToken = t;
   try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
@@ -24,36 +31,28 @@ export function setAccessToken(t: string | null) {
 export const getAccessToken = () => accessToken;
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-export interface RequestOpts { body?: unknown; idempotencyKey?: string; query?: Record<string, string | number | undefined> }
+export interface RequestOpts {
+  body?: unknown;
+  idempotencyKey?: string;
+  query?: Record<string, string | number | undefined>;
+  headers?: Record<string, string>;
+}
 
 export async function request<T>(method: Method, path: string, opts: RequestOpts = {}): Promise<T> {
   const qs = opts.query
     ? "?" + new URLSearchParams(Object.entries(opts.query).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString()
     : "";
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
+  const build = (): RequestInit => {
+    const headers: Record<string, string> = { Accept: "application/json", ...opts.headers };
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
+    return { method, headers, credentials: "include", body: opts.body === undefined ? undefined : JSON.stringify(opts.body) };
+  };
 
-  if (USE_MOCKS) {
-    const { mockFetch } = await import("@/mocks/server");
-    return mockFetch<T>(method, path + qs, opts.body, headers);
-  }
-
-  const doFetch = () =>
-    fetch(BASE + path + qs, {
-      method,
-      headers,
-      credentials: "include",
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-    });
-
-  let res = await doFetch();
-  if (res.status === 401 && path !== "/auth/refresh" && path !== "/auth/login") {
-    const ok = await tryRefresh();
-    if (ok) {
-      headers.Authorization = `Bearer ${accessToken}`;
-      res = await doFetch();
-    }
+  let res = await transport(BASE + path + (qs === "?" ? "" : qs), build());
+  if (res.status === 401 && !path.startsWith("/auth/") && !path.startsWith("/customer-auth/") && (await tryRefresh())) {
+    res = await transport(BASE + path + (qs === "?" ? "" : qs), build());
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -64,11 +63,12 @@ export async function request<T>(method: Method, path: string, opts: RequestOpts
   return (ct.includes("json") ? res.json() : res.text()) as Promise<T>;
 }
 
+/** One refresh at a time; concurrent 401s wait for the same promise. */
 let refreshing: Promise<boolean> | null = null;
 async function tryRefresh() {
-  refreshing ??= fetch(BASE + "/auth/refresh", { method: "POST", credentials: "include" })
+  refreshing ??= transport(BASE + "/auth/refresh", { method: "POST", credentials: "include", headers: { Accept: "application/json" } })
     .then(async (r) => {
-      if (!r.ok) return false;
+      if (!r.ok) { setAccessToken(null); return false; }
       const { access_token } = await r.json();
       setAccessToken(access_token);
       return true;

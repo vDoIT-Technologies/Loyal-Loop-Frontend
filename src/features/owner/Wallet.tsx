@@ -42,8 +42,9 @@ export default function Wallet() {
           <Card>
             <CardHeader><CardTitle>Price per message</CardTitle><CardDescription>Set by the platform</CardDescription></CardHeader>
             <CardContent className="space-y-2 text-sm">
-              <div className="flex justify-between"><span>Receipts, OTPs, welcome (utility)</span><b>{data ? formatPaise(data.pricing.utility_paise, { decimals: true }) : "—"}</b></div>
+              <div className="flex justify-between"><span>Receipts & welcome (utility)</span><b>{data ? formatPaise(data.pricing.utility_paise, { decimals: true }) : "—"}</b></div>
               <div className="flex justify-between"><span>Campaign offers (marketing)</span><b>{data ? formatPaise(data.pricing.marketing_paise, { decimals: true }) : "—"}</b></div>
+              <div className="flex justify-between"><span>Redemption codes (authentication)</span><b>{data ? formatPaise(data.pricing.authentication_paise, { decimals: true }) : "—"}</b></div>
             </CardContent>
           </Card>
         </div>
@@ -52,10 +53,11 @@ export default function Wallet() {
           <CardContent className="max-h-[560px] overflow-auto px-2">
             {!data ? <Skeleton className="h-60" /> : (
               <Table>
-                <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Type</TableHead><TableHead>Note</TableHead><TableHead className="text-right">Amount</TableHead></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Type</TableHead><TableHead>Note</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">Balance</TableHead></TableRow></TableHeader>
                 <TableBody>{data.transactions.map((t) => (
                   <TableRow key={t.id}><TableCell className="text-xs">{formatDate(t.created_at, true)}</TableCell><TableCell><Badge variant={TXN[t.type]} className="capitalize">{t.type}</Badge></TableCell><TableCell className="max-w-56 truncate text-xs text-muted-foreground">{t.note}</TableCell>
-                    <TableCell className={cn("text-right font-semibold tabular-nums", t.amount_paise < 0 ? "text-red-600" : "text-emerald-700")}>{t.amount_paise > 0 ? "+" : ""}{formatPaise(t.amount_paise, { decimals: true })}</TableCell></TableRow>
+                    <TableCell className={cn("text-right font-semibold tabular-nums", t.amount_paise < 0 ? "text-red-600" : "text-emerald-700")}>{t.amount_paise > 0 ? "+" : ""}{formatPaise(t.amount_paise, { decimals: true })}</TableCell>
+                    <TableCell className="text-right text-muted-foreground tabular-nums">{formatPaise(t.balance_after_paise, { decimals: true })}</TableCell></TableRow>
                 ))}</TableBody>
               </Table>
             )}

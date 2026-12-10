@@ -29,7 +29,8 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
         {!m ? <Skeleton className="h-60" /> : <>
           <DialogHeader>
             <DialogTitle>{m.customer.name ?? "Unnamed customer"}</DialogTitle>
-            <DialogDescription>{formatPhone(m.customer.phone_e164)} · member since {formatDate(m.created_at)} · referral code <b>{m.referral_code}</b></DialogDescription>
+            <DialogDescription>{formatPhone(m.customer.phone_e164)} · member since {formatDate(m.created_at)} · referral code <b>{m.referral_code}</b>
+              {" · "}{m.opted_out_at ? `opted out ${formatDate(m.opted_out_at)}` : m.consent_at ? `offers consent via ${m.consent_source?.replace("_", " ")} on ${formatDate(m.consent_at)}` : "no offers consent"}</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-3 gap-3 text-center">
             <div className="rounded-lg bg-accent p-3"><div className="text-2xl font-bold">{m.points_balance}</div><div className="text-xs text-muted-foreground">points</div></div>
@@ -67,18 +68,18 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
 
 function EnrolDialog({ onClose }: { onClose: () => void }) {
   const enrol = useEnrol();
-  const [phone, setPhone] = useState(""); const [name, setName] = useState(""); const [consent, setConsent] = useState(true);
+  const [phone, setPhone] = useState(""); const [name, setName] = useState("");
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader><DialogTitle>Enrol customer</DialogTitle><DialogDescription>They'll get a WhatsApp welcome message with their bonus.</DialogDescription></DialogHeader>
         <Field label="Mobile number"><Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" inputMode="tel" /></Field>
         <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5" /> Customer agreed to receive WhatsApp offers (they can reply STOP anytime)</label>
+        <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">Enrolling here does not opt them in to WhatsApp offers. Offers need the customer's own consent — ask them to scan your QR standee.</p>
         <DialogFooter>
           <Button disabled={enrol.isPending} onClick={() => {
             const e164 = toE164(phone); if (!e164) return toast.error("Enter a valid Indian mobile number");
-            enrol.mutate({ phone_e164: e164, name, consent }, { onSuccess: () => { toast.success("Customer enrolled"); onClose(); }, onError: toastError });
+            enrol.mutate({ phone_e164: e164, name }, { onSuccess: () => { toast.success("Customer enrolled"); onClose(); }, onError: toastError });
           }}>Enrol</Button>
         </DialogFooter>
       </DialogContent>
@@ -115,7 +116,7 @@ export default function Customers() {
                   <TableCell className="text-right tabular-nums">{m.visits}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatPaise(m.total_spent_paise)}</TableCell>
                   <TableCell className="text-muted-foreground">{m.last_visit_at ? formatDate(m.last_visit_at) : "—"}</TableCell>
-                  <TableCell>{m.whatsapp_opt_in && !m.opted_out_at ? <Badge variant="success">Opted in</Badge> : <Badge variant="outline"><BellOff className="size-3" /> Opted out</Badge>}</TableCell>
+                  <TableCell>{m.opted_out_at ? <Badge variant="outline"><BellOff className="size-3" /> Opted out</Badge> : m.whatsapp_opt_in ? <Badge variant="success" title={`Consent: ${m.consent_source?.replace("_", " ")}`}>Opted in</Badge> : <Badge variant="secondary">No consent</Badge>}</TableCell>
                 </TableRow>
               ))}</TableBody>
             </Table>

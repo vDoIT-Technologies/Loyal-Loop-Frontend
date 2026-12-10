@@ -7,7 +7,8 @@ test("staff adds points then redeems with OTP", async ({ page }) => {
   await expect(page.getByText("Aarav Sharma")).toBeVisible();
   await page.getByPlaceholder("Bill amount").fill("640");
   await page.getByRole("button", { name: /Add 32 points/ }).click();
-  await expect(page.getByText("+32")).toBeVisible();
+  await expect(page.getByText("+32", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Next customer/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Next customer" }).click();
   await page.getByRole("tab", { name: /Redeem/ }).click();

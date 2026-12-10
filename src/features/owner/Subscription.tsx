@@ -9,13 +9,22 @@ import { Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn, formatDate, formatPaise } from "@/lib/utils";
 import { toastError } from "@/lib/errors";
+import type { SubscriptionStatus, SubscriptionView } from "@/api/types";
+
+const STATUS_TEXT: Record<SubscriptionStatus, (v: SubscriptionView) => string> = {
+  trialing: (v) => `Free trial until ${formatDate(v.trial_ends_at)}`,
+  active: (v) => `Renews ${formatDate(v.subscription.current_period_end)} · Razorpay subscription`,
+  past_due: () => "Payment failed — we'll retry. Update your payment method in Razorpay.",
+  halted: () => "Subscription halted after failed retries. Choose a plan to reactivate.",
+  cancelled: (v) => `Cancelled${v.subscription.cancelled_at ? ` on ${formatDate(v.subscription.cancelled_at)}` : ""}. Choose a plan to reactivate.`,
+};
 
 export default function Subscription() {
   const plans = usePlans(); const sub = useSubscription(); const change = useChangePlan();
   const current = sub.data?.subscription.plan;
   return (
     <>
-      <PageHeader title="Subscription" description={sub.data ? (sub.data.subscription.status === "trial" ? `Free trial until ${formatDate(sub.data.subscription.trial_ends_at)}` : `Renews ${formatDate(sub.data.subscription.current_period_end)} · Razorpay subscription`) : ""} />
+      <PageHeader title="Subscription" description={sub.data ? STATUS_TEXT[sub.data.subscription.status](sub.data) : ""} />
       <div className="grid gap-4 md:grid-cols-3">
         {plans.data?.map((p) => {
           const isCur = p.code === current;
@@ -41,10 +50,10 @@ export default function Subscription() {
         <CardHeader><CardTitle>GST invoices</CardTitle></CardHeader>
         <CardContent className="px-2">
           <Table>
-            <TableHeader><TableRow><TableHead>Invoice</TableHead><TableHead>Date</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">GST</TableHead><TableHead className="text-right">Total</TableHead><TableHead /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Invoice</TableHead><TableHead>Period</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">GST</TableHead><TableHead className="text-right">Total</TableHead><TableHead /></TableRow></TableHeader>
             <TableBody>{sub.data?.invoices.map((i) => (
-              <TableRow key={i.id}><TableCell className="font-medium">{i.invoice_no}</TableCell><TableCell>{formatDate(i.created_at)}</TableCell><TableCell className="text-right">{formatPaise(i.amount_paise, { decimals: true })}</TableCell><TableCell className="text-right">{formatPaise(i.gst_paise, { decimals: true })}</TableCell><TableCell className="text-right font-semibold">{formatPaise(i.amount_paise + i.gst_paise, { decimals: true })}</TableCell>
-                <TableCell><Button size="sm" variant="ghost" onClick={() => toast.info("PDF is rendered by Puppeteer in the worker and served via an S3 signed URL")}><FileText /> PDF</Button></TableCell></TableRow>
+              <TableRow key={i.id}><TableCell className="font-medium">{i.invoice_no}</TableCell><TableCell className="text-muted-foreground">{formatDate(i.period_start)} – {formatDate(i.period_end)}</TableCell><TableCell className="text-right">{formatPaise(i.amount_paise, { decimals: true })}</TableCell><TableCell className="text-right">{formatPaise(i.gst_paise, { decimals: true })}</TableCell><TableCell className="text-right font-semibold">{formatPaise(i.total_paise, { decimals: true })}</TableCell>
+                <TableCell><Button size="sm" variant="ghost" disabled={!i.pdf_url} onClick={() => toast.info("Invoice PDF is rendered by Puppeteer in the worker and opened via its signed S3 URL (pdf_url)")}><FileText /> PDF</Button></TableCell></TableRow>
             ))}</TableBody>
           </Table>
         </CardContent>

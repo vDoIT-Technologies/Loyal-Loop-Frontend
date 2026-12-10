@@ -1,187 +1,50 @@
 /**
- * API contract types — mirrors PDF §7 Data Model.
- * In production these are regenerated from the backend OpenAPI doc with orval
- * (`npm run gen:api`); kept hand-written here so the app runs standalone.
- * All money fields are integer paise (PDF §8).
+ * API contract types (JSON the REST API returns).
+ * Built from the DB row types in src/types/db.ts, which mirror db/schema.prisma = the schema PDF.
+ * Rule: API JSON = table columns in snake_case, minus secrets (password_hash, google_sub, invite_token_hash),
+ * with storage keys swapped for signed URLs (logo_key → logo_url, pdf_key → pdf_url).
+ * In production these are regenerated from the backend OpenAPI doc with orval (`npm run gen:api`).
+ * All money fields are integer paise.
  */
 import { z } from "zod";
+import type {
+  AuditLogRow, CampaignRow, CustomerRow, InvoiceRow, LoyaltyRuleRow, MembershipRow, MessageLogRow, OutletRow, PaymentOrderRow, PlanRow,
+  PlatformPricingRow, PointsLedgerRow, RedemptionRow, RewardRow, SegmentKey, ShopRow, SubscriptionRow, UserRole, UserRow,
+  WalletTransactionRow, WhatsAppTemplateRow,
+} from "@/types/db";
 
-export type Role = "super_admin" | "owner" | "staff" | "customer";
-export type PlanCode = "basic" | "growth" | "multi_outlet";
-export type ShopStatus = "trial" | "active" | "past_due" | "suspended";
+export type {
+  CampaignStatus, ConsentSource, LedgerType, MessageStatus, PlanCode, SegmentKey, ShopCategory, ShopStatus, SubscriptionStatus,
+  TemplateCategory, TemplateStatus, UserRole, WalletTxnType,
+} from "@/types/db";
 
-export interface Shop {
-  id: string;
-  name: string;
-  slug: string;
-  logo_url: string | null;
-  category: string;
-  gst_number: string | null;
-  state: string;
-  plan: PlanCode;
-  status: ShopStatus;
-  trial_ends_at: string;
-  wallet_balance_paise: number;
-  ai_enabled: boolean;
-  created_at: string;
-}
+export type Role = UserRole | "customer";
 
-export interface Outlet { id: string; shop_id: string; name: string; address: string }
-
-export interface User {
-  id: string;
-  shop_id: string | null;
-  outlet_id: string | null;
-  name: string;
-  email: string;
-  role: Exclude<Role, "customer">;
-  active: boolean;
-  daily_points_limit?: number;
-}
-
-export interface Customer { id: string; phone_e164: string; name: string | null; birthday: string | null }
-
-export interface Membership {
-  id: string;
-  shop_id: string;
-  customer_id: string;
-  points_balance: number;
-  total_spent_paise: number;
-  visits: number;
-  last_visit_at: string | null;
-  referral_code: string;
-  referred_by: string | null;
-  whatsapp_opt_in: boolean;
-  opted_out_at: string | null;
-  created_at: string;
-}
-
+// ---------- resources (1:1 with PDF tables) ----------
+export type Shop = Omit<ShopRow, "logo_key"> & { logo_url: string | null };
+export type Outlet = OutletRow;
+export type User = Omit<UserRow, "password_hash" | "google_sub" | "invite_token_hash">;
+export type Customer = CustomerRow;
+export type Membership = MembershipRow;
 export type MemberRow = Membership & { customer: Customer };
+export type PointsLedger = PointsLedgerRow;
+export type LoyaltyRule = LoyaltyRuleRow;
+export type LoyaltyRuleInput = Omit<LoyaltyRuleRow, "shop_id" | "updated_at">;
+export type Reward = RewardRow;
+export type Redemption = RedemptionRow;
+export type WhatsAppTemplate = WhatsAppTemplateRow;
+export type Campaign = CampaignRow;
+export type MessageLog = MessageLogRow;
+export type WalletTransaction = WalletTransactionRow;
+export type PaymentOrder = PaymentOrderRow;
+export type Plan = PlanRow;
+export type PlatformPricing = PlatformPricingRow;
+export type Subscription = SubscriptionRow;
+export type Invoice = Omit<InvoiceRow, "pdf_key"> & { pdf_url: string | null };
+export type AuditLog = AuditLogRow;
 
-export type LedgerType = "earn" | "redeem" | "bonus" | "referral" | "expire" | "adjust" | "reverse";
-
-export interface PointsLedger {
-  id: string;
-  membership_id: string;
-  type: LedgerType;
-  points: number; // signed
-  bill_amount_paise: number | null;
-  bill_no: string | null;
-  outlet_id: string | null;
-  staff_id: string | null;
-  expires_at: string | null;
-  rule_snapshot: Partial<LoyaltyRule> | null;
-  idempotency_key: string | null;
-  note?: string | null;
-  created_at: string;
-}
-
-export interface LoyaltyRule {
-  shop_id: string;
-  points_per_100_rupees: number;
-  min_bill_paise: number;
-  expiry_days: number;
-  welcome_bonus: number;
-  referral_bonus: number;
-  birthday_bonus: number;
-  max_bill_paise: number; // fraud guard (PDF §9)
-  staff_daily_points_limit: number; // fraud guard (PDF §9)
-}
-
-export interface Reward { id: string; shop_id: string; title: string; points_cost: number; active: boolean }
-
-export interface Redemption {
-  id: string;
-  membership_id: string;
-  reward_id: string;
-  otp_verified_at: string | null;
-  staff_id: string | null;
-  created_at: string;
-}
-
-export type SegmentKey = "all" | "not_visited_30d" | "birthday_this_week" | "top_customers" | "new_this_month" | "points_expiring";
-
+// ---------- computed / composite responses ----------
 export interface Segment { key: SegmentKey; label: string; description: string; count: number; reachable: number }
-
-export type CampaignStatus = "draft" | "scheduled" | "sending" | "sent" | "failed" | "blocked";
-
-export interface Campaign {
-  id: string;
-  shop_id: string;
-  name: string;
-  segment_key: SegmentKey;
-  template_id: string;
-  variables: Record<string, string>;
-  scheduled_at: string | null;
-  status: CampaignStatus;
-  recipient_count: number;
-  estimated_cost_paise: number;
-  actual_cost_paise: number;
-  delivered: number;
-  read: number;
-  came_back: number;
-  revenue_paise: number;
-  block_reason?: string | null;
-  created_at: string;
-}
-
-export type MessageStatus = "queued" | "sent" | "delivered" | "read" | "failed" | "skipped";
-
-export interface MessageLog {
-  id: string;
-  shop_id: string;
-  customer_id: string;
-  campaign_id: string | null;
-  template: string;
-  provider_message_id: string | null;
-  status: MessageStatus;
-  cost_paise: number;
-  error: string | null;
-  body: string;
-  to: string;
-  channel: "whatsapp" | "email" | "sms";
-  created_at: string;
-}
-
-export type WalletTxnType = "topup" | "debit" | "refund" | "hold" | "release";
-
-export interface WalletTransaction {
-  id: string;
-  shop_id: string;
-  type: WalletTxnType;
-  amount_paise: number; // signed
-  ref_id: string | null;
-  note: string;
-  created_at: string;
-}
-
-export interface Plan { code: PlanCode; name: string; price_paise: number; per: "shop" | "outlet"; features: string[] }
-
-export interface Subscription {
-  plan: PlanCode;
-  razorpay_subscription_id: string | null;
-  status: ShopStatus;
-  current_period_end: string;
-  trial_ends_at: string;
-}
-
-export interface Invoice { id: string; invoice_no: string; amount_paise: number; gst_paise: number; pdf_url: string; created_at: string }
-
-export interface AuditLog {
-  id: string;
-  user_id: string;
-  user_name: string;
-  shop_id: string;
-  action: string;
-  entity: string;
-  entity_id: string;
-  before: unknown;
-  after: unknown;
-  ip: string;
-  created_at: string;
-}
-
-export interface WhatsAppTemplate { id: string; name: string; category: "utility" | "marketing"; body: string; variables: string[]; status: "approved" | "pending" }
 
 export interface DashboardStats {
   members: number;
@@ -201,14 +64,18 @@ export interface Session {
   user: { id: string; name: string; email?: string; phone?: string; role: Role; shop_id: string | null; outlet_id?: string | null };
 }
 
-export interface PublicShop { name: string; slug: string; logo_url: string | null; category: string; welcome_bonus: number; points_per_100_rupees: number }
+export interface PublicShop { name: string; slug: string; logo_url: string | null; category: ShopRow["category"]; welcome_bonus: number; points_per_100_rupees: number }
 
 export interface CustomerMembershipView {
-  shop: { id: string; name: string; slug: string; category: string };
+  shop: Pick<ShopRow, "id" | "name" | "slug" | "category">;
   membership: Membership;
   rewards: Reward[];
   ledger: PointsLedger[];
 }
+
+export interface WalletView { balance_paise: number; pricing: PlatformPricing; transactions: WalletTransaction[] }
+export interface SubscriptionView { subscription: Subscription; plan: Plan; shop_status: ShopRow["status"]; trial_ends_at: string; invoices: Invoice[]; outlets: number }
+export interface TopupOrder { order_id: string; razorpay_order_id: string; amount_paise: number; currency: "INR"; key_id: string }
 
 export interface EarnResult { ledger: PointsLedger; membership: MemberRow; enrolled: boolean; message_id: string | null; duplicate: boolean }
 

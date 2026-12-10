@@ -1,50 +1,66 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { MessageCircle } from "lucide-react";
+import { MessageCircle, ArrowLeft } from "lucide-react";
 import { authApi } from "@/api/hooks";
 import { useAuth } from "@/auth/AuthProvider";
-import { Logo } from "@/components/layout/Brand";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { toE164 } from "@/lib/phone";
+import { toE164, formatPhone } from "@/lib/phone";
 import { errMsg } from "@/lib/errors";
+import { cn } from "@/lib/utils";
+import { CustomerShell } from "./CustomerShell";
 
 export default function CustomerLogin() {
   const nav = useNavigate(); const { signIn } = useAuth();
-  const [phone, setPhone] = useState("98765 43210"); const [otp, setOtp] = useState<{ id: string; dev?: string } | null>(null);
+  const [phone, setPhone] = useState("98765 43210"); const [otp, setOtp] = useState<{ id: string; dev?: string; to: string } | null>(null);
   const [code, setCode] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
 
-  const request = async () => {
+  const request = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const e164 = toE164(phone); if (!e164) return setErr("Enter a valid mobile number");
     setBusy(true); setErr("");
-    try { const r = await authApi.otpRequest(e164); setOtp({ id: r.otp_id, dev: r.dev_code }); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { const r = await authApi.otpRequest(e164); setOtp({ id: r.otp_id, dev: r.dev_code, to: e164 }); setCode(""); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
-  const verify = async () => {
+  const verify = async (e?: React.FormEvent) => {
+    e?.preventDefault(); if (code.length !== 6) return;
     setBusy(true); setErr("");
-    try { const s = await authApi.otpVerify(otp!.id, code); signIn(s); nav("/me", { replace: true }); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try { const s = await authApi.otpVerify(otp!.id, code); signIn(s); nav("/me", { replace: true }); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
 
   return (
-    <div className="grid min-h-dvh place-items-center bg-muted/50 p-4">
-      <div className="w-full max-w-sm space-y-6 rounded-3xl bg-card p-6 shadow-lg">
-        <div className="flex justify-center"><Logo /></div>
-        <div className="text-center"><h1 className="text-xl font-extrabold">My points</h1><p className="text-sm text-muted-foreground">We'll send a code to your WhatsApp</p></div>
+    <CustomerShell headline={<>All your rewards, <span className="text-[var(--gold)]">one login</span></>} sub="See points from every shop you've joined, your rewards, history and referral code — sign in with a code on WhatsApp.">
+      <div className="space-y-6">
+        <div className="text-center lg:text-left">
+          <div className="mx-auto mb-3 grid size-12 place-items-center rounded-2xl bg-[#25d366]/15 lg:mx-0"><MessageCircle className="size-6 text-[#128c4a]" /></div>
+          <h1 className="text-2xl font-extrabold">{otp ? "Enter your code" : "My points"}</h1>
+          <p className="text-sm text-muted-foreground">{otp ? <>Sent on WhatsApp to <b>{formatPhone(otp.to)}</b></> : "We'll send a 6-digit code to your WhatsApp"}</p>
+        </div>
         {!otp ? (
-          <div className="space-y-3">
-            <Input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" className="h-12 text-center text-lg" placeholder="Mobile number" />
-            <Button size="lg" className="w-full" onClick={request} disabled={busy}><MessageCircle /> Send code</Button>
-          </div>
+          <form className="space-y-3" onSubmit={request}>
+            <div className="flex overflow-hidden rounded-xl border-2 border-input focus-within:border-primary">
+              <span className="grid place-items-center border-r bg-muted px-4 font-semibold text-muted-foreground">+91</span>
+              <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" className="h-13 w-full bg-card px-4 text-lg font-semibold tracking-wide outline-none" placeholder="Mobile number" aria-label="Mobile number" />
+            </div>
+            <Button size="lg" className="h-12 w-full text-base" disabled={busy}><MessageCircle /> {busy ? "Sending…" : "Send code"}</Button>
+          </form>
         ) : (
-          <div className="space-y-3">
-            <input autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} onKeyDown={(e) => e.key === "Enter" && code.length === 6 && verify()} inputMode="numeric" placeholder="••••••"
-              className="block h-14 w-full rounded-xl border-2 border-input text-center font-mono text-3xl tracking-[0.4em] outline-none focus:border-primary" />
+          <form className="space-y-4" onSubmit={verify}>
+            <div className="relative" onClick={() => document.getElementById("cust-otp")?.focus()}>
+              <input id="cust-otp" autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code"
+                placeholder="••••••" className="absolute inset-0 opacity-0" aria-label="6-digit code" />
+              <div className="grid grid-cols-6 gap-2">{Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className={cn("grid aspect-[4/5] place-items-center rounded-xl border-2 bg-card font-mono text-2xl font-bold", i === code.length ? "border-primary ring-4 ring-primary/10" : "border-input")}>{code[i] ?? ""}</div>
+              ))}</div>
+            </div>
             {otp.dev && <p className="text-center text-xs text-muted-foreground">Dev: check the Dev inbox · code {otp.dev}</p>}
-            <Button size="lg" className="w-full" onClick={verify} disabled={busy || code.length !== 6}>Verify</Button>
-            <Button variant="ghost" className="w-full" onClick={() => { setOtp(null); setCode(""); }}>Change number</Button>
-          </div>
+            <Button size="lg" className="h-12 w-full text-base" disabled={busy || code.length !== 6}>{busy ? "Verifying…" : "Verify"}</Button>
+            <div className="flex justify-between text-sm">
+              <button type="button" onClick={() => { setOtp(null); setCode(""); }} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Change number</button>
+              <button type="button" onClick={() => request()} disabled={busy} className="font-semibold text-primary">Resend code</button>
+            </div>
+          </form>
         )}
         {err && <p className="text-center text-sm text-destructive">{err}</p>}
       </div>
-    </div>
+    </CustomerShell>
   );
 }

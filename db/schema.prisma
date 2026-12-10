@@ -1,0 +1,581 @@
+// LoyalLoop — PostgreSQL 16 schema for Prisma 6 (source of truth: LoyalLoop DB schema PDF).
+// 21 tables + 18 enums, column-for-column with the PDF.
+// Used by the backend repo (Prisma). Kept here so frontend types and the mock backend
+// (src/mocks/db/schema.ts) are checked against the same definition.
+//
+// Rules (PDF "rules"):
+// - Money is always integer paise (BigInt/Int). No float or numeric.
+// - All times are timestamptz in UTC; quiet hours, birthdays and daily charts use Asia/Kolkata in the query.
+// - Every tenant table has shop_id; every query filters by the shop_id from the token.
+// - points_balance and wallet_balance_paise change only inside a transaction that also inserts the
+//   ledger / wallet row (SELECT … FOR UPDATE first).
+// - points_ledger, wallet_transactions and audit_logs are append-only.
+// - Migrations only (prisma migrate) — never `prisma db push` on shared databases.
+// - Field names match the frontend JSON (snake_case); Prisma models use @map/@@map if code uses camelCase.
+// CHECK constraints and partial indexes Prisma can't express live in migrations/0001_constraints.sql.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [citext, pgcrypto]
+}
+
+// ─────────────────────────────── enums ───────────────────────────────
+
+enum shop_category {
+  cafe
+  bakery
+  salon
+  gym
+  clothing
+  grocery
+  other
+}
+
+enum plan_code {
+  basic
+  growth
+  multi_outlet
+}
+
+enum shop_status {
+  trial
+  active
+  past_due
+  suspended
+}
+
+enum user_role {
+  super_admin
+  owner
+  staff
+}
+
+enum consent_source {
+  qr_join
+  customer_portal
+}
+
+enum ledger_type {
+  earn
+  redeem
+  bonus
+  referral
+  expire
+  adjust
+  reverse
+}
+
+enum template_category {
+  utility
+  marketing
+  authentication
+}
+
+enum template_status {
+  approved
+  pending
+  rejected
+}
+
+enum segment_key {
+  all
+  not_visited_30d
+  birthday_this_week
+  top_customers
+  new_this_month
+  points_expiring
+}
+
+enum campaign_status {
+  draft
+  scheduled
+  sending
+  sent
+  failed
+  blocked
+}
+
+enum message_channel {
+  whatsapp
+  email
+  sms
+}
+
+enum message_status {
+  queued
+  sent
+  delivered
+  read
+  failed
+  skipped
+}
+
+enum wallet_txn_type {
+  topup
+  debit
+  refund
+  hold
+  release
+}
+
+enum order_purpose {
+  wallet_topup
+}
+
+enum order_status {
+  created
+  paid
+  failed
+}
+
+enum webhook_provider {
+  razorpay
+  whatsapp
+}
+
+enum plan_per {
+  shop
+  outlet
+}
+
+enum subscription_status {
+  trialing
+  active
+  past_due
+  halted
+  cancelled
+}
+
+// ─────────────────────────────── tables ───────────────────────────────
+
+/// One row per business (tenant). Every tenant table points here.
+model shops {
+  id                   String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                 String
+  slug                 String        @unique /// public join link /c/{slug}/join; lowercase, dashes
+  logo_key             String? /// S3 key; the API returns it as logo_url (signed URL)
+  category             shop_category
+  gst_number           String?       @db.VarChar(15) /// validated with the same GSTIN regex as the frontend
+  state                String /// Indian state, needed for GST invoices
+  plan                 plan_code     @default(basic)
+  status               shop_status   @default(trial)
+  trial_ends_at        DateTime      @db.Timestamptz /// sign-up time + 14 days
+  wallet_balance_paise BigInt        @default(0) /// CHECK ≥ 0; changed only with a wallet_transactions row
+  ai_enabled           Boolean       @default(false)
+  created_at           DateTime      @default(now()) @db.Timestamptz
+  updated_at           DateTime      @default(now()) @updatedAt @db.Timestamptz
+
+  plan_ref            plans                 @relation(fields: [plan], references: [code])
+  outlets             outlets[]
+  users               users[]
+  memberships         memberships[]
+  loyalty_rule        loyalty_rules?
+  points_ledger       points_ledger[]
+  rewards             rewards[]
+  redemptions         redemptions[]
+  campaigns           campaigns[]
+  message_logs        message_logs[]
+  wallet_transactions wallet_transactions[]
+  payment_orders      payment_orders[]
+  subscription        subscriptions?
+  invoices            invoices[]
+  audit_logs          audit_logs[]
+}
+
+/// Branches of a shop. Basic/Growth: 1. Multi-outlet: up to 10.
+model outlets {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id    String   @db.Uuid
+  name       String
+  address    String
+  created_at DateTime @default(now()) @db.Timestamptz
+
+  shop          shops           @relation(fields: [shop_id], references: [id])
+  users         users[]
+  points_ledger points_ledger[]
+  redemptions   redemptions[]
+
+  @@index([shop_id])
+}
+
+/// Owners, staff and the platform admin. Customers are NOT here.
+/// CHECK (role = 'super_admin') = (shop_id IS NULL)
+model users {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id           String?   @db.Uuid /// NULL only for super_admin
+  outlet_id         String?   @db.Uuid /// staff only: the outlet they bill for
+  name              String
+  email             String    @unique @db.Citext
+  password_hash     String? /// argon2id; NULL until an invited staff member sets a password, or Google-only owners
+  google_sub        String?   @unique
+  role              user_role
+  active            Boolean   @default(true) /// false = cannot log in; refresh tokens revoked
+  invite_token_hash String?   @unique /// staff invite link, single use
+  invite_expires_at DateTime? @db.Timestamptz /// invite valid 48 h
+  last_login_at     DateTime? @db.Timestamptz
+  created_at        DateTime  @default(now()) @db.Timestamptz
+
+  shop           shops?           @relation(fields: [shop_id], references: [id])
+  outlet         outlets?         @relation(fields: [outlet_id], references: [id])
+  refresh_tokens refresh_tokens[]
+  points_ledger  points_ledger[]
+  redemptions    redemptions[]
+  campaigns      campaigns[]
+  audit_logs     audit_logs[]
+
+  @@index([shop_id, role])
+}
+
+/// Refresh tokens (httpOnly cookie). Rotated on every /auth/refresh.
+model refresh_tokens {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String    @db.Uuid
+  token_hash String    @unique /// SHA-256 of the token; the raw token is never stored
+  family_id  String    @db.Uuid /// all rotations of one login; reuse of a revoked token revokes the family
+  expires_at DateTime  @db.Timestamptz /// 30 days
+  revoked_at DateTime? @db.Timestamptz
+  ip         String?   @db.Inet
+  user_agent String?
+  created_at DateTime  @default(now()) @db.Timestamptz
+
+  user users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+}
+
+/// A person, global across all shops, identified by phone.
+model customers {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phone_e164 String    @unique @db.VarChar(16) /// E.164, e.g. +919876543210 (libphonenumber on both sides)
+  name       String?
+  birthday   DateTime? @db.Date /// year optional in UI; store 1900 if unknown
+  created_at DateTime  @default(now()) @db.Timestamptz
+
+  memberships  memberships[]
+  message_logs message_logs[]
+}
+
+/// A customer's account at one shop (points, visits, consent).
+model memberships {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id           String          @db.Uuid
+  customer_id       String          @db.Uuid
+  points_balance    Int             @default(0) /// CHECK ≥ 0; always = SUM(points_ledger.points); updated only by the ledger service
+  total_spent_paise BigInt          @default(0)
+  visits            Int             @default(0)
+  last_visit_at     DateTime?       @db.Timestamptz
+  referral_code     String          @db.VarChar(12) /// 4 letters of name + 2 digits, e.g. AARA42
+  referred_by       String?         @db.Uuid /// referrer in the same shop
+  whatsapp_opt_in   Boolean         @default(false) /// true only with recorded consent (QR join). Staff enrolment does NOT opt in
+  consent_source    consent_source?
+  consent_at        DateTime?       @db.Timestamptz
+  consent_ip        String?         @db.Inet
+  opted_out_at      DateTime?       @db.Timestamptz /// set by STOP reply or portal switch
+  created_at        DateTime        @default(now()) @db.Timestamptz
+
+  shop          shops           @relation(fields: [shop_id], references: [id])
+  customer      customers       @relation(fields: [customer_id], references: [id])
+  referrer      memberships?    @relation("referrals", fields: [referred_by], references: [id])
+  referrals     memberships[]   @relation("referrals")
+  points_ledger points_ledger[]
+  redemptions   redemptions[]
+
+  @@unique([shop_id, customer_id]) // one membership per customer per shop
+  @@unique([shop_id, referral_code])
+  @@index([shop_id, last_visit_at(sort: Desc)]) // member list + "not visited in 30 days"
+  @@index([shop_id, total_spent_paise(sort: Desc)]) // top customers
+}
+
+/// Earning rules, one row per shop.
+model loyalty_rules {
+  shop_id                  String   @id @db.Uuid
+  points_per_100_rupees    Int      @default(5) /// CHECK 1–100
+  min_bill_paise           BigInt   @default(10000) /// ₹100
+  expiry_days              Int      @default(365) /// CHECK 0–1095; 0 = never expire
+  welcome_bonus            Int      @default(50)
+  referral_bonus           Int      @default(100)
+  birthday_bonus           Int      @default(100)
+  max_bill_paise           BigInt   @default(2000000) /// ₹20,000 — fraud guard
+  staff_daily_points_limit Int      @default(5000) /// fraud guard per staff login per day
+  updated_at               DateTime @default(now()) @updatedAt @db.Timestamptz
+
+  shop shops @relation(fields: [shop_id], references: [id])
+}
+
+/// Append-only history of every points change. Never UPDATE or DELETE (except expired_at marker).
+model points_ledger {
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id           String      @db.Uuid /// copied from the membership so tenant filters are one WHERE
+  membership_id     String      @db.Uuid
+  type              ledger_type
+  points            Int /// CHECK ≠ 0; signed: + earn/bonus/referral, − redeem/expire
+  bill_amount_paise BigInt? /// earn rows only
+  bill_no           String?     @db.VarChar(40) /// duplicate check: same bill_no in this shop within 24 h is refused
+  outlet_id         String?     @db.Uuid
+  staff_id          String?     @db.Uuid /// who added it; used for the staff daily limit
+  idempotency_key   String?     @unique @db.VarChar(64) /// from the Idempotency-Key header (UUID per bill)
+  rule_snapshot     Json? /// {points_per_100_rupees, min_bill_paise, expiry_days} at the time of the bill
+  expires_at        DateTime?   @db.Timestamptz /// earn rows: created_at + expiry_days
+  expired_at        DateTime?   @db.Timestamptz /// set by the nightly expiry job once processed (only allowed update)
+  reverse_of        String?     @db.Uuid /// for reverse rows
+  note              String? /// e.g. 'Welcome bonus', reward title, adjust reason
+  created_at        DateTime    @default(now()) @db.Timestamptz
+
+  shop       shops           @relation(fields: [shop_id], references: [id])
+  membership memberships     @relation(fields: [membership_id], references: [id])
+  outlet     outlets?        @relation(fields: [outlet_id], references: [id])
+  staff      users?          @relation(fields: [staff_id], references: [id])
+  reversed   points_ledger?  @relation("reversals", fields: [reverse_of], references: [id])
+  reversals  points_ledger[] @relation("reversals")
+  redemption redemptions?
+
+  @@index([membership_id, created_at(sort: Desc)]) // member history
+  @@index([shop_id, created_at]) // dashboard daily chart
+  // partial indexes in migrations/0001_constraints.sql:
+  //   (shop_id, bill_no, created_at) WHERE bill_no IS NOT NULL      — duplicate bill check
+  //   (staff_id, created_at) WHERE type = 'earn'                    — staff daily limit
+  //   (expires_at) WHERE type = 'earn' AND expired_at IS NULL       — nightly expiry job
+}
+
+/// Rewards catalogue. Never hard-deleted (redemptions point to them).
+model rewards {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id     String   @db.Uuid
+  title       String
+  points_cost Int /// CHECK > 0
+  active      Boolean  @default(true)
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz
+
+  shop        shops         @relation(fields: [shop_id], references: [id])
+  redemptions redemptions[]
+
+  @@index([shop_id, active])
+}
+
+/// A reward given at the counter after the customer's OTP.
+model redemptions {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id         String   @db.Uuid
+  membership_id   String   @db.Uuid
+  reward_id       String   @db.Uuid
+  ledger_id       String   @unique @db.Uuid /// the redeem row
+  staff_id        String?  @db.Uuid
+  outlet_id       String?  @db.Uuid
+  otp_verified_at DateTime @db.Timestamptz
+  created_at      DateTime @default(now()) @db.Timestamptz
+
+  shop       shops         @relation(fields: [shop_id], references: [id])
+  membership memberships   @relation(fields: [membership_id], references: [id])
+  reward     rewards       @relation(fields: [reward_id], references: [id])
+  ledger     points_ledger @relation(fields: [ledger_id], references: [id])
+  staff      users?        @relation(fields: [staff_id], references: [id])
+  outlet     outlets?      @relation(fields: [outlet_id], references: [id])
+
+  @@index([shop_id, created_at(sort: Desc)])
+}
+
+/// Platform-wide WhatsApp templates (approved by Meta).
+model whatsapp_templates {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name             String            @unique /// points_earned, redeem_otp, login_otp, welcome, reward_redeemed, low_balance, we_miss_you, birthday_treat, general_offer, festive_offer
+  category         template_category
+  language         String            @default("en") @db.VarChar(8)
+  body             String /// with {{variables}}
+  variables        String[]          @default([])
+  status           template_status   @default(pending)
+  meta_template_id String?
+  updated_at       DateTime          @default(now()) @updatedAt @db.Timestamptz
+
+  campaigns campaigns[]
+}
+
+/// WhatsApp offer sent to a segment.
+model campaigns {
+  id                   String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id              String          @db.Uuid
+  name                 String
+  segment_key          segment_key
+  template_id          String          @db.Uuid
+  variables            Json            @default("{}") /// e.g. {offer: '20% off this week'}
+  scheduled_at         DateTime?       @db.Timestamptz
+  status               campaign_status @default(draft)
+  block_reason         String?
+  recipient_count      Int             @default(0)
+  estimated_cost_paise BigInt          @default(0)
+  actual_cost_paise    BigInt          @default(0)
+  delivered            Int             @default(0)
+  read                 Int             @default(0)
+  came_back            Int             @default(0) /// recipients with an earn row within 14 days after sending
+  revenue_paise        BigInt          @default(0)
+  created_by           String          @db.Uuid
+  sent_at              DateTime?       @db.Timestamptz
+  created_at           DateTime        @default(now()) @db.Timestamptz
+
+  shop         shops              @relation(fields: [shop_id], references: [id])
+  template     whatsapp_templates @relation(fields: [template_id], references: [id])
+  creator      users              @relation(fields: [created_by], references: [id])
+  message_logs message_logs[]
+
+  @@index([shop_id, created_at(sort: Desc)])
+  // partial index: (status, scheduled_at) WHERE status = 'scheduled' — scheduler
+}
+
+/// Every WhatsApp/email sent (receipts, OTPs, campaigns).
+model message_logs {
+  id                  String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id             String?         @db.Uuid /// NULL for platform messages (customer login OTP)
+  customer_id         String          @db.Uuid
+  campaign_id         String?         @db.Uuid
+  template            String /// template name
+  channel             message_channel @default(whatsapp)
+  to                  String          @db.VarChar(320) /// phone or email
+  body                String /// filled template text (shown in Dev inbox)
+  status              message_status  @default(queued)
+  provider_message_id String?         @unique /// wamid from Meta; used by the status webhook
+  cost_paise          Int             @default(0)
+  error               String? /// e.g. wallet_insufficient
+  created_at          DateTime        @default(now()) @db.Timestamptz
+  updated_at          DateTime        @default(now()) @updatedAt @db.Timestamptz
+
+  shop     shops?     @relation(fields: [shop_id], references: [id])
+  customer customers  @relation(fields: [customer_id], references: [id])
+  campaign campaigns? @relation(fields: [campaign_id], references: [id])
+
+  @@index([shop_id, created_at(sort: Desc)]) // message log
+  @@index([campaign_id])
+  // partial index: (shop_id, customer_id, created_at) WHERE campaign_id IS NOT NULL — 2 campaigns / customer / week cap
+}
+
+/// Append-only wallet history (prepaid balance for messages).
+model wallet_transactions {
+  id                  String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id             String          @db.Uuid
+  type                wallet_txn_type
+  amount_paise        BigInt /// CHECK ≠ 0; signed: + topup/release/refund, − debit/hold
+  balance_after_paise BigInt /// CHECK ≥ 0; easy audit of the running balance
+  ref_type            String? /// payment | message | campaign
+  ref_id              String? /// Razorpay payment id, message id or campaign id
+  note                String
+  created_at          DateTime        @default(now()) @db.Timestamptz
+
+  shop shops @relation(fields: [shop_id], references: [id])
+
+  @@index([shop_id, created_at(sort: Desc)])
+}
+
+/// Razorpay orders for wallet top-ups.
+model payment_orders {
+  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id             String        @db.Uuid
+  razorpay_order_id   String        @unique
+  amount_paise        BigInt /// CHECK ≥ 10000 (minimum ₹100)
+  purpose             order_purpose @default(wallet_topup)
+  status              order_status  @default(created)
+  razorpay_payment_id String?       @unique
+  paid_at             DateTime?     @db.Timestamptz
+  created_at          DateTime      @default(now()) @db.Timestamptz
+
+  shop shops @relation(fields: [shop_id], references: [id])
+}
+
+/// Webhook events already handled, so replays do nothing.
+model processed_webhooks {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider    webhook_provider
+  event_id    String
+  received_at DateTime         @default(now()) @db.Timestamptz
+
+  @@unique([provider, event_id])
+}
+
+/// Subscription plans (edited by super admin).
+model plans {
+  code        plan_code @id
+  name        String
+  price_paise Int /// 29900 / 59900 / 79900, before 18% GST
+  per         plan_per  @default(shop)
+  max_outlets Int       @default(1) /// 1 / 1 / 10
+  features    String[]  @default([])
+  active      Boolean   @default(true)
+
+  shops         shops[]
+  subscriptions subscriptions[]
+}
+
+/// Per-message prices charged to shop wallets. Single row (CHECK id = 1).
+model platform_pricing {
+  id                   Int      @id @default(1) @db.SmallInt
+  utility_paise        Int      @default(20)
+  marketing_paise      Int      @default(110)
+  authentication_paise Int      @default(18)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz
+}
+
+/// A shop's current plan with Razorpay Subscriptions.
+model subscriptions {
+  shop_id                  String              @id @db.Uuid
+  plan                     plan_code
+  razorpay_subscription_id String?             @unique
+  status                   subscription_status @default(trialing)
+  current_period_end       DateTime            @db.Timestamptz
+  cancelled_at             DateTime?           @db.Timestamptz
+  updated_at               DateTime            @default(now()) @updatedAt @db.Timestamptz
+
+  shop     shops @relation(fields: [shop_id], references: [id])
+  plan_ref plans @relation(fields: [plan], references: [code])
+}
+
+/// GST invoices for subscription charges.
+model invoices {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  shop_id             String   @db.Uuid
+  invoice_no          String   @unique /// LL/2026/0001 — from a Postgres sequence so numbers never repeat or skip
+  amount_paise        BigInt
+  gst_paise           BigInt /// 18%
+  total_paise         BigInt
+  period_start        DateTime @db.Date
+  period_end          DateTime @db.Date
+  razorpay_payment_id String?
+  pdf_key             String? /// S3 key; API returns pdf_url (signed)
+  created_at          DateTime @default(now()) @db.Timestamptz
+
+  shop shops @relation(fields: [shop_id], references: [id])
+
+  @@index([shop_id, created_at(sort: Desc)])
+}
+
+/// Who changed what. Append-only (no UPDATE/DELETE grants).
+model audit_logs {
+  id         BigInt   @id @default(autoincrement())
+  shop_id    String?  @db.Uuid /// NULL for platform-level actions
+  user_id    String?  @db.Uuid
+  user_name  String /// copied so the log reads well even if the user changes
+  action     String /// shop.update, outlet.create, staff.invite, rule.update, reward.update, points.adjust, points.large_bill, campaign.create, ai.generate, subscription.change, export.members, admin.shop.update …
+  entity     String
+  entity_id  String
+  before     Json?
+  after      Json?
+  ip         String?  @db.Inet /// no full phone numbers
+  request_id String?
+  created_at DateTime @default(now()) @db.Timestamptz
+
+  shop shops? @relation(fields: [shop_id], references: [id])
+  user users? @relation(fields: [user_id], references: [id])
+
+  @@index([shop_id, created_at(sort: Desc)])
+  @@index([shop_id, action, created_at]) // action = 'ai.generate' → AI monthly cap count
+}
+
+// ─────────────────────────────── Redis keys (not tables) ───────────────────────────────
+// otp:{otp_id}                 Hash {purpose, phone, code_hash, attempts, payload}; purpose redeem | login | join. TTL 300 s
+// otp:last:{purpose}:{phone}   Points to the latest otp_id so a new code replaces the old one. TTL 300 s
+// rl:{route}:{ip|email|phone}  Rate limits: login, OTP request, join, top-up. TTL = window
+// cache:dashboard:{shop_id}    GET /reports/dashboard result. TTL 300 s
+// bull:*                       BullMQ queues: messages, campaigns, scheduled, pdf
