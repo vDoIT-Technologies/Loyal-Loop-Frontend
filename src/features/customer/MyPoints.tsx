@@ -2,7 +2,7 @@
  * Customer "My points". Mobile: single column (card → rewards → refer → history → offers toggle).
  * Web (lg+): wallet-style two columns — sticky points/referral/settings on the left, rewards grid + history on the right.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Gift, LogOut, Share2, BellRing, Copy, Store, ReceiptIndianRupee, CheckCircle2, Lock } from "lucide-react";
 import { toast } from "sonner";
@@ -18,11 +18,15 @@ import { formatPhone } from "@/lib/phone";
 import { LEDGER_BADGE } from "@/features/owner/Customers";
 import { joinUrl } from "@/features/owner/QrStandee";
 import { toastError } from "@/lib/errors";
+import { Pagination } from "@/components/ui/pagination";
+import { useClientPagination } from "@/hooks/usePagination";
 
 export default function MyPoints() {
   const { user, signOut } = useAuth(); const { data, isLoading } = useMyMemberships(); const opt = useSetOptIn();
   const [idx, setIdx] = useState(0);
   const v = data?.[idx];
+  const hist = useClientPagination(v?.ledger);
+  useEffect(() => { hist.setPage(1); }, [idx]); // eslint-disable-line react-hooks/exhaustive-deps -- new shop → first page
   const bal = v?.membership.points_balance ?? 0;
   const rewards = [...(v?.rewards ?? [])].sort((a, b) => a.points_cost - b.points_cost);
   const next = rewards.find((r) => r.points_cost > bal);
@@ -121,7 +125,7 @@ export default function MyPoints() {
                   <h2 className="mb-3 font-bold lg:text-lg">History</h2>
                   {v.ledger.length === 0 ? <p className="text-sm text-muted-foreground">No activity yet.</p> : <>
                     {/* mobile list */}
-                    <ul className="divide-y lg:hidden">{v.ledger.map((l) => (
+                    <ul className="divide-y lg:hidden">{hist.pageItems.map((l) => (
                       <li key={l.id} className="flex items-center gap-3 py-2.5 text-sm">
                         <Badge variant={LEDGER_BADGE[l.type]} className="w-16 justify-center capitalize">{l.type}</Badge>
                         <div className="flex-1"><div>{l.bill_amount_paise ? `Bill ${formatPaise(l.bill_amount_paise)}` : l.note}</div><div className="text-xs text-muted-foreground">{formatDate(l.created_at, true)}</div></div>
@@ -129,10 +133,10 @@ export default function MyPoints() {
                       </li>
                     ))}</ul>
                     {/* web table */}
-                    <div className="hidden max-h-[520px] overflow-auto lg:block">
+                    <div className="hidden lg:block">
                       <table className="w-full text-sm">
-                        <thead className="sticky top-0 bg-card text-left text-xs uppercase tracking-wide text-muted-foreground"><tr className="border-b"><th className="py-2 font-semibold">Date</th><th className="font-semibold">Activity</th><th className="font-semibold">Detail</th><th className="text-right font-semibold">Points</th></tr></thead>
-                        <tbody className="divide-y">{v.ledger.map((l) => (
+                        <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground"><tr className="border-b"><th className="py-2 font-semibold">Date</th><th className="font-semibold">Activity</th><th className="font-semibold">Detail</th><th className="text-right font-semibold">Points</th></tr></thead>
+                        <tbody className="divide-y">{hist.pageItems.map((l) => (
                           <tr key={l.id} className="hover:bg-muted/40">
                             <td className="py-3 whitespace-nowrap text-muted-foreground">{formatDate(l.created_at, true)}</td>
                             <td><Badge variant={LEDGER_BADGE[l.type]} className="capitalize">{l.type}</Badge></td>
@@ -142,6 +146,7 @@ export default function MyPoints() {
                         ))}</tbody>
                       </table>
                     </div>
+                    <Pagination className="mt-3" page={hist.page} totalPages={hist.totalPages} total={hist.total} onPageChange={hist.setPage} />
                   </>}
                 </section>
               </div>

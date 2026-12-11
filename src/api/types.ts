@@ -43,6 +43,10 @@ export type Subscription = SubscriptionRow;
 export type Invoice = Omit<InvoiceRow, "pdf_key"> & { pdf_url: string | null };
 export type AuditLog = AuditLogRow;
 
+// ---------- pagination (every list endpoint: ?page=1&limit=10, limit max 100) ----------
+export interface Paginated<T> { items: T[]; page: number; limit: number; total: number; total_pages: number }
+export interface PageParams { page?: number; limit?: number }
+
 // ---------- computed / composite responses ----------
 export interface Segment { key: SegmentKey; label: string; description: string; count: number; reachable: number }
 
@@ -73,7 +77,7 @@ export interface CustomerMembershipView {
   ledger: PointsLedger[];
 }
 
-export interface WalletView { balance_paise: number; pricing: PlatformPricing; transactions: WalletTransaction[] }
+export interface WalletView { balance_paise: number; pricing: PlatformPricing } // transactions: GET /wallet/transactions (paged)
 export interface SubscriptionView { subscription: Subscription; plan: Plan; shop_status: ShopRow["status"]; trial_ends_at: string; invoices: Invoice[]; outlets: number }
 export interface TopupOrder { order_id: string; razorpay_order_id: string; amount_paise: number; currency: "INR"; key_id: string }
 

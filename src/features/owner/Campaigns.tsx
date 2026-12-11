@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Megaphone, Sparkles, Plus, AlertTriangle, Moon, RotateCw, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { aiWrite, estimateCampaign, useCampaigns, useCreateCampaign, useRetryCampaign, useSegments, useShop, useTemplates } from "@/api/hooks";
+import { Pagination } from "@/components/ui/pagination";
+import { usePageState } from "@/hooks/usePagination";
 import { campaignSchema, type CampaignForm, type CampaignStatus, type SegmentKey } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
@@ -128,7 +130,9 @@ function NewCampaign({ onClose }: { onClose: () => void }) {
 }
 
 export default function Campaigns() {
-  const { data, isLoading } = useCampaigns(); const shop = useShop(); const retry = useRetryCampaign();
+  const [page, setPage] = usePageState();
+  const { data: res, isLoading, isPlaceholderData } = useCampaigns(page); const shop = useShop(); const retry = useRetryCampaign();
+  const data = res?.items;
   const [open, setOpen] = useState(false);
   const basic = shop.data?.plan === "basic";
   return (
@@ -153,6 +157,7 @@ export default function Campaigns() {
             ))}</TableBody>
           </Table>
         )}
+        {res && <Pagination className="mt-2" page={res.page} totalPages={res.total_pages} total={res.total} limit={res.limit} onPageChange={setPage} loading={isPlaceholderData} />}
       </CardContent></Card>
       {open && <NewCampaign onClose={() => setOpen(false)} />}
     </>

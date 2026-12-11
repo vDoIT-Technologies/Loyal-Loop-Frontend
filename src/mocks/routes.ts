@@ -7,7 +7,7 @@ import type { TemplateStatus } from "@/types/db";
 import { resetDb, t } from "./db/store";
 import { DAY, nowIso, sha256, uuid } from "./db/util";
 import { fail, Router } from "./router";
-import { audit, ruleOf, shopOf, toShop, toUser } from "./services/common";
+import { audit, paginate, ruleOf, shopOf, toShop, toUser } from "./services/common";
 import * as auth from "./services/auth";
 import * as points from "./services/points";
 import * as campaigns from "./services/campaigns";
@@ -113,6 +113,7 @@ r.post("/ai/campaign-writer", [...OWNER], campaigns.aiWriter);
 
 // ── wallet, billing, webhooks ──
 r.get("/wallet", [...OWNER], billing.wallet);
+r.get("/wallet/transactions", [...OWNER], billing.walletTransactions);
 r.post("/wallet/topup", [...OWNER], billing.createTopup);
 r.post("/webhooks/razorpay", "public", billing.razorpayWebhook);
 r.get("/plans", "public", () => t().plans.filter((p) => p.active));
@@ -142,8 +143,8 @@ r.post("/webhooks/whatsapp", "public", (c) => {
 // ── reports & logs ──
 r.get("/reports/dashboard", [...OWNER], reports.dashboard);
 r.get("/reports/members.csv", [...OWNER], reports.membersCsv);
-r.get("/audit-logs", [...OWNER], (c) => t().audit_logs.filter((a) => a.shop_id === shopOf(c).id).sort((a, b) => b.id - a.id).slice(0, 200));
-r.get("/messages", [...OWNER], (c) => t().message_logs.filter((m) => m.shop_id === shopOf(c).id).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 200));
+r.get("/audit-logs", [...OWNER], (c) => paginate(c, t().audit_logs.filter((a) => a.shop_id === shopOf(c).id).sort((a, b) => b.id - a.id)));
+r.get("/messages", [...OWNER], (c) => paginate(c, t().message_logs.filter((m) => m.shop_id === shopOf(c).id).sort((a, b) => b.created_at.localeCompare(a.created_at))));
 
 // ── public + customer portal ──
 r.get("/public/shops/:slug", "public", (c): PublicShop => {
@@ -177,10 +178,20 @@ r.patch("/me/memberships/:id", ["customer"], (c) => {
 });
 
 // ── super admin ──
-r.get("/admin/shops", [...ADMIN], () => {
+r.get("/admin/shops", [...ADMIN], (c) => {
   const tb = t(); const since = new Date(Date.now() - 30 * DAY).toISOString();
-  return tb.shops.map((s) => ({ ...toShop(s), members: tb.memberships.filter((m) => m.shop_id === s.id).length, outlets: tb.outlets.filter((o) => o.shop_id === s.id).length,
-    messages_30d: tb.message_logs.filter((m) => m.shop_id === s.id && m.created_at >= since).length, owner: tb.users.find((u) => u.shop_id === s.id && u.role === "owner")?.email }));
+  return paginate(c, tb.shops.map((s) => ({ ...toShop(s), members: tb.memberships.filter((m) => m.shop_id === s.id).length, outlets: tb.outlets.filter((o) => o.shop_id === s.id).length,
+    messages_30d: tb.message_logs.filter((m) => m.shop_id === s.id && m.created_at >= since).length, owner: tb.users.find((u) => u.shop_id === s.id && u.role === "owner")?.email }))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at)));
+});
+/** Platform totals across ALL shops (the shop table itself is paged). */
+r.get("/admin/stats", [...ADMIN], () => {
+  const tb = t(); const since = new Date(Date.now() - 30 * DAY).toISOString();
+  const mrr = tb.shops.filter((s) => s.status === "active").reduce((a, s) => {
+    const plan = tb.plans.find((p) => p.code === s.plan)!;
+    return a + plan.price_paise * (plan.per === "outlet" ? tb.outlets.filter((o) => o.shop_id === s.id).length : 1);
+  }, 0);
+  return { shops: tb.shops.length, on_trial: tb.shops.filter((s) => s.status === "trial").length, mrr_paise: mrr, messages_30d: tb.message_logs.filter((m) => m.shop_id && m.created_at >= since).length };
 });
 r.patch("/admin/shops/:id", [...ADMIN], (c) => {
   const s = t().shops.find((x) => x.id === c.params.id) ?? fail(404, "not_found", "Shop not found");

@@ -4,13 +4,21 @@ import { getDb, t } from "../db/store";
 import { appendWallet } from "../db/ops";
 import { DAY, nowIso, uuid } from "../db/util";
 import { fail, type Ctx } from "../router";
-import { audit, shopOf, toInvoice } from "./common";
+import { audit, paginate, shopOf, toInvoice } from "./common";
 
 export const RAZORPAY_TEST_SIGNATURE = "valid-test-signature"; // real backend: HMAC-SHA256(body, webhook secret)
 
 export function wallet(c: Ctx) {
-  const s = shopOf(c); const tb = t();
-  return { balance_paise: s.wallet_balance_paise, pricing: tb.platform_pricing[0], transactions: tb.wallet_transactions.filter((w) => w.shop_id === s.id).sort((a, b) => b.created_at.localeCompare(a.created_at)) };
+  const s = shopOf(c);
+  return { balance_paise: s.wallet_balance_paise, pricing: t().platform_pricing[0] };
+}
+
+/** GET /wallet/transactions?page&limit — newest first (insertion order breaks ties, so the running balance reads correctly). */
+export function walletTransactions(c: Ctx) {
+  const s = shopOf(c);
+  const rows = t().wallet_transactions.map((w, i) => ({ w, i })).filter(({ w }) => w.shop_id === s.id)
+    .sort((a, b) => b.w.created_at.localeCompare(a.w.created_at) || b.i - a.i).map(({ w }) => w);
+  return paginate(c, rows);
 }
 
 export function createTopup(c: Ctx): TopupOrder {

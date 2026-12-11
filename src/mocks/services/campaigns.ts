@@ -8,7 +8,7 @@ import { t } from "../db/store";
 import { appendWallet } from "../db/ops";
 import { DAY, nowIso, uuid } from "../db/util";
 import { fail, type Ctx } from "../router";
-import { audit, istDate, istDayKey, istHour, shopOf } from "./common";
+import { audit, istDate, istDayKey, istHour, paginate, shopOf } from "./common";
 import { canReceiveMarketing, sendTemplate } from "./messaging";
 
 export const SEGMENTS: Record<SegmentKey, [string, string]> = {
@@ -104,7 +104,7 @@ export function tick() {
 
 export function list(c: Ctx) {
   tick();
-  return t().campaigns.filter((x) => x.shop_id === shopOf(c).id).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return paginate(c, t().campaigns.filter((x) => x.shop_id === shopOf(c).id).sort((a, b) => b.created_at.localeCompare(a.created_at)));
 }
 
 export function create(c: Ctx) {

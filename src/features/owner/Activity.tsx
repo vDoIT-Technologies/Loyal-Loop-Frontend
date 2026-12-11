@@ -1,4 +1,6 @@
 import { useAudit, useMessages } from "@/api/hooks";
+import { Pagination } from "@/components/ui/pagination";
+import { usePageState } from "@/hooks/usePagination";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +13,9 @@ import { maskPhone } from "@/lib/phone";
 const short = (v: unknown) => (v == null ? "—" : JSON.stringify(v).slice(0, 80));
 
 export default function Activity() {
-  const audit = useAudit(); const msgs = useMessages();
+  const [auditPage, setAuditPage] = usePageState(); const [msgPage, setMsgPage] = usePageState();
+  const auditQ = useAudit(auditPage); const msgsQ = useMessages(msgPage);
+  const audit = { data: auditQ.data?.items }; const msgs = { data: msgsQ.data?.items };
   return (
     <>
       <PageHeader title="Activity & audit" description="Who did what, and every message sent" />
@@ -27,6 +31,7 @@ export default function Activity() {
               ))}</TableBody>
             </Table>
           )}
+          {auditQ.data && <Pagination className="mx-3 mt-2" page={auditQ.data.page} totalPages={auditQ.data.total_pages} total={auditQ.data.total} limit={auditQ.data.limit} onPageChange={setAuditPage} loading={auditQ.isPlaceholderData} />}
         </CardContent></Card></TabsContent>
         <TabsContent value="messages"><Card><CardContent className="px-2 pt-4">
           {!msgs.data ? <Skeleton className="h-60" /> : (
@@ -38,6 +43,7 @@ export default function Activity() {
               ))}</TableBody>
             </Table>
           )}
+          {msgsQ.data && <Pagination className="mx-3 mt-2" page={msgsQ.data.page} totalPages={msgsQ.data.total_pages} total={msgsQ.data.total} limit={msgsQ.data.limit} onPageChange={setMsgPage} loading={msgsQ.isPlaceholderData} />}
         </CardContent></Card></TabsContent>
       </Tabs>
     </>

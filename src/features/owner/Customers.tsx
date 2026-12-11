@@ -14,6 +14,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatDate, formatPaise } from "@/lib/utils";
 import { formatPhone, maskPhone, toE164 } from "@/lib/phone";
 import { toastError } from "@/lib/errors";
+import { Pagination } from "@/components/ui/pagination";
+import { useClientPagination, usePageState } from "@/hooks/usePagination";
 
 export const LEDGER_BADGE: Record<LedgerType, "success" | "warning" | "destructive" | "secondary" | "outline"> = {
   earn: "success", bonus: "success", referral: "success", redeem: "warning", expire: "destructive", adjust: "secondary", reverse: "destructive",
@@ -21,6 +23,7 @@ export const LEDGER_BADGE: Record<LedgerType, "success" | "warning" | "destructi
 
 function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const { data: m } = useMember(id);
+  const ledger = useClientPagination(m?.ledger);
   const adjust = useAdjust();
   const [pts, setPts] = useState(""); const [reason, setReason] = useState("");
   return (
@@ -37,10 +40,10 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
             <div className="rounded-lg bg-muted p-3"><div className="text-2xl font-bold">{m.visits}</div><div className="text-xs text-muted-foreground">visits</div></div>
             <div className="rounded-lg bg-muted p-3"><div className="text-2xl font-bold">{formatPaise(m.total_spent_paise)}</div><div className="text-xs text-muted-foreground">spent</div></div>
           </div>
-          <div className="max-h-64 overflow-auto rounded-lg border">
+          <div className="rounded-lg border">
             <Table>
               <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Type</TableHead><TableHead>Detail</TableHead><TableHead className="text-right">Points</TableHead></TableRow></TableHeader>
-              <TableBody>{m.ledger.map((l) => (
+              <TableBody>{ledger.pageItems.map((l) => (
                 <TableRow key={l.id}>
                   <TableCell className="text-xs">{formatDate(l.created_at, true)}</TableCell>
                   <TableCell><Badge variant={LEDGER_BADGE[l.type]} className="capitalize">{l.type}</Badge></TableCell>
@@ -49,6 +52,7 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
                 </TableRow>
               ))}</TableBody>
             </Table>
+            <Pagination className="mx-3 mb-3" page={ledger.page} totalPages={ledger.totalPages} total={ledger.total} onPageChange={ledger.setPage} />
           </div>
           <form className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed p-3" onSubmit={(e) => {
             e.preventDefault();
@@ -90,13 +94,15 @@ function EnrolDialog({ onClose }: { onClose: () => void }) {
 export default function Customers() {
   const [q, setQ] = useState(""); const [seg, setSeg] = useState("");
   const dq = useDeferredValue(q);
-  const { data, isLoading } = useMembers(dq, seg);
+  const [page, setPage] = usePageState([dq, seg]); // new search / segment → back to page 1
+  const { data: res, isLoading, isPlaceholderData } = useMembers(dq, seg, page);
+  const data = res?.items;
   const segs = useSegments();
   const [open, setOpen] = useState<string | null>(null); const [enrol, setEnrol] = useState(false);
 
   return (
     <>
-      <PageHeader title="Customers" description={`${data?.length ?? "…"} members`} actions={<Button onClick={() => setEnrol(true)}><UserPlus /> Enrol customer</Button>} />
+      <PageHeader title="Customers" description={res ? `${res.total} member${res.total === 1 ? "" : "s"}${dq || seg ? " match" : ""}` : "…"} actions={<Button onClick={() => setEnrol(true)}><UserPlus /> Enrol customer</Button>} />
       <Card>
         <CardContent className="space-y-4 pt-5">
           <div className="flex flex-wrap gap-2">
@@ -121,6 +127,7 @@ export default function Customers() {
               ))}</TableBody>
             </Table>
           )}
+          {res && <Pagination page={res.page} totalPages={res.total_pages} total={res.total} limit={res.limit} onPageChange={setPage} loading={isPlaceholderData} />}
         </CardContent>
       </Card>
       {open && <MemberDialog id={open} onClose={() => setOpen(null)} />}

@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { api, request, setAccessToken } from "@/api/client";
-import type { Campaign, EarnResult, MemberRow, PointsLedger, Session, TopupOrder, WalletView } from "@/api/types";
+import type { Campaign, EarnResult, MemberRow, Paginated, PointsLedger, Session, TopupOrder, WalletTransaction, WalletView } from "@/api/types";
 import { SEED } from "./db/seed";
 import { getDb } from "./db/store";
 
@@ -79,9 +79,9 @@ describe("points ledger", () => {
 describe("tenant isolation", () => {
   it("Shop A can never see Shop B's members", async () => {
     await loginAs("glow@demo.in");
-    const bMembers = await api.get<MemberRow[]>("/members");
+    const bMembers = (await api.get<Paginated<MemberRow>>("/members", { limit: 100 })).items;
     await loginAs("owner@demo.in");
-    const aMembers = await api.get<MemberRow[]>("/members");
+    const aMembers = (await api.get<Paginated<MemberRow>>("/members", { limit: 100 })).items;
     expect(bMembers.some((m) => aMembers.some((a) => a.id === m.id))).toBe(false);
     await expect(api.get(`/members/${bMembers[0].id}`)).rejects.toMatchObject({ status: 404 });
   });
@@ -121,7 +121,8 @@ describe("consent, caps and wallet", () => {
     expect(results[0].status).toBe("sent");
     expect(results[2]).toMatchObject({ status: "blocked", block_reason: expect.stringContaining("weekly cap") });
     const w = await api.get<WalletView>("/wallet");
-    expect(w.transactions[0].balance_after_paise).toBe(w.balance_paise);
+    const txns = await api.get<Paginated<WalletTransaction>>("/wallet/transactions", { page: 1, limit: 10 });
+    expect(txns.items[0].balance_after_paise).toBe(w.balance_paise);
   });
 
   it("product works with AI off (writer returns feature_disabled)", async () => {
@@ -163,5 +164,25 @@ describe("webhooks", () => {
     expect(inv).toHaveLength(1);
     expect(inv[0]).toMatchObject({ invoice_no: expect.stringMatching(/^LL\/\d{4}\/0002$/), amount_paise: 59900, gst_paise: 10782, total_paise: 70682 });
     expect(getDb().tables.subscriptions.find((s) => s.shop_id === SEED.shopGlow)?.status).toBe("active");
+  });
+});
+
+describe("pagination", () => {
+  it("lists return pages of 10 with totals; out-of-range pages clamp", async () => {
+    await loginAs("owner@demo.in");
+    const p1 = await api.get<Paginated<MemberRow>>("/members", { page: 1, limit: 10 });
+    expect(p1).toMatchObject({ page: 1, limit: 10, total: 36, total_pages: 4 });
+    expect(p1.items).toHaveLength(10);
+    const p4 = await api.get<Paginated<MemberRow>>("/members", { page: 4, limit: 10 });
+    expect(p4.items).toHaveLength(6);
+    const all = new Set([...p1.items, ...(await api.get<Paginated<MemberRow>>("/members", { page: 2 })).items, ...(await api.get<Paginated<MemberRow>>("/members", { page: 3 })).items, ...p4.items].map((m) => m.id));
+    expect(all.size).toBe(36); // no duplicates or gaps across pages
+    expect((await api.get<Paginated<MemberRow>>("/members", { page: 99 })).page).toBe(4);
+    expect((await api.get<Paginated<MemberRow>>("/members", { limit: 1000 })).limit).toBe(100);
+    for (const path of ["/campaigns", "/audit-logs", "/messages", "/wallet/transactions"]) {
+      const r = await api.get<Paginated<unknown>>(path);
+      expect(r, path).toMatchObject({ page: 1, limit: 10 });
+      expect(Array.isArray(r.items)).toBe(true);
+    }
   });
 });
