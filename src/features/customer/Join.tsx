@@ -3,14 +3,15 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
-import { Gift, PartyPopper, Share2, Copy } from "lucide-react";
+import { Gift, PartyPopper, Share2, Copy, ArrowLeft, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
-import { joinShop, usePublicShop } from "@/api/hooks";
+import { joinOtp, joinShop, usePublicShop } from "@/api/hooks";
 import { joinSchema, type JoinForm } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, Skeleton } from "@/components/ui/misc";
-import { toE164 } from "@/lib/phone";
+import { formatPhone, toE164 } from "@/lib/phone";
+import { cn } from "@/lib/utils";
 import { errMsg } from "@/lib/errors";
 import { joinUrl } from "@/features/owner/QrStandee";
 import { CustomerShell } from "./CustomerShell";
@@ -20,7 +21,22 @@ export default function Join() {
   const shop = usePublicShop(slug);
   const f = useForm<JoinForm>({ resolver: zodResolver(joinSchema), defaultValues: { phone: "", name: "", referral_code: sp.get("ref") ?? "", consent: false as unknown as true } });
   const [phoneErr, setPhoneErr] = useState<string>();
-  const join = useMutation({ mutationFn: (v: JoinForm) => joinShop(slug, { phone_e164: toE164(v.phone)!, name: v.name, birthday: v.birthday || undefined, referral_code: v.referral_code || undefined, consent: true }) });
+  const [pending, setPending] = useState<{ phone_e164: string; name: string; birthday?: string; referral_code?: string } | null>(null);
+  const [otp, setOtp] = useState<{ id: string; dev?: string; to: string } | null>(null);
+  const [code, setCode] = useState("");
+  const requestOtp = useMutation({
+    mutationFn: (phone_e164: string) => joinOtp(slug, phone_e164),
+    onSuccess: (r, phone_e164) => {
+      setOtp({ id: r.otp_id, dev: r.dev_code, to: phone_e164 });
+      setCode("");
+    },
+  });
+  const join = useMutation({
+    mutationFn: (v: { otp_id: string; code: string }) => {
+      if (!pending) throw new Error("Missing join details");
+      return joinShop(slug, { ...pending, consent: true, otp_id: v.otp_id, code: v.code });
+    },
+  });
   const e = f.formState.errors;
   const s = shop.data;
   const shareText = join.data && s ? `Join ${s.name} rewards with my code ${join.data.referral_code}: ${joinUrl(slug)}?ref=${join.data.referral_code}` : "";
@@ -48,6 +64,38 @@ export default function Join() {
           </div>
           <Button className="w-full" size="lg" asChild><Link to="/me/login">See my points</Link></Button>
         </div>
+      ) : otp ? (
+        <form className="space-y-4 rounded-xl border bg-card p-6" onSubmit={(ev) => { ev.preventDefault(); join.mutate({ otp_id: otp.id, code: code.trim() }); }}>
+          <button type="button" onClick={() => { setOtp(null); setCode(""); join.reset(); }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="size-3.5" /> Change details
+          </button>
+          <div>
+            <p className="text-sm font-medium">Enter the 6-digit code sent to</p>
+            <p className="font-mono text-sm font-semibold">{formatPhone(otp.to)}</p>
+          </div>
+          {otp.dev && (
+            <div className="flex items-center gap-2 rounded-lg border border-dashed bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              <MessageCircle className="size-4 text-primary" /> Dev: check the Dev inbox · code <strong className="font-mono text-foreground">{otp.dev}</strong>
+            </div>
+          )}
+          <Input
+            placeholder="••••••"
+            value={code}
+            onChange={(ev) => setCode(ev.target.value.replace(/\D/g, "").slice(0, 6))}
+            maxLength={6}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            className="h-14 text-center font-mono text-2xl tracking-[0.4em]"
+          />
+          {join.isError && <p className="text-sm text-destructive">{errMsg(join.error)}</p>}
+          {requestOtp.isError && <p className="text-sm text-destructive">{errMsg(requestOtp.error)}</p>}
+          <Button size="lg" className={cn("h-12 w-full text-base")} disabled={code.length !== 6 || join.isPending}>
+            {join.isPending ? "Verifying…" : "Confirm & join"}
+          </Button>
+          <button type="button" onClick={() => requestOtp.mutate(otp.to)} disabled={requestOtp.isPending} className="w-full text-center text-xs text-muted-foreground hover:text-foreground">
+            {requestOtp.isPending ? "Sending…" : "Resend code"}
+          </button>
+        </form>
       ) : (
         <>
           <div className="mb-6 flex items-center gap-4 lg:block">
@@ -59,7 +107,7 @@ export default function Join() {
               <p className="mt-1 hidden text-sm text-muted-foreground lg:block">Takes 20 seconds. We'll send your points to WhatsApp.</p>
             </div>
           </div>
-          <form className="space-y-4" onSubmit={f.handleSubmit((v) => { if (!toE164(v.phone)) { setPhoneErr("Enter a valid mobile number"); return; } setPhoneErr(undefined); join.mutate(v); })}>
+          <form className="space-y-4" onSubmit={f.handleSubmit((v) => { const e164 = toE164(v.phone); if (!e164) { setPhoneErr("Enter a valid mobile number"); return; } setPhoneErr(undefined); setPending({ phone_e164: e164, name: v.name, birthday: v.birthday || undefined, referral_code: v.referral_code || undefined }); requestOtp.mutate(e164); })}>
             <Field label="WhatsApp number" error={phoneErr ?? e.phone?.message}>
               <div className="flex overflow-hidden rounded-md border border-input focus-within:ring-[3px] focus-within:ring-ring/40">
                 <span className="grid place-items-center border-r bg-muted px-3 text-sm font-semibold text-muted-foreground">+91</span>
@@ -76,8 +124,8 @@ export default function Join() {
               <span>I agree to receive my points and offers from {s?.name} on WhatsApp. I can reply STOP anytime.</span>
             </label>
             {e.consent && <p className="text-xs text-destructive">{e.consent.message}</p>}
-            {join.isError && <p className="text-sm text-destructive">{errMsg(join.error)}</p>}
-            <Button size="lg" className="h-12 w-full text-base" disabled={join.isPending}><Gift /> {join.isPending ? "Joining…" : "Join & get points"}</Button>
+            {requestOtp.isError && <p className="text-sm text-destructive">{errMsg(requestOtp.error)}</p>}
+            <Button size="lg" className="h-12 w-full text-base" disabled={requestOtp.isPending}><Gift /> {requestOtp.isPending ? "Sending code…" : "Join & get points"}</Button>
             <p className="text-center text-sm text-muted-foreground">Already a member? <Link to="/me/login" className="font-semibold text-primary">Check your points</Link></p>
           </form>
         </>
