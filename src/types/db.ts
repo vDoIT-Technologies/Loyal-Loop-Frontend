@@ -70,7 +70,7 @@ export interface CampaignRow {
   delivered: number; read: number; came_back: number; revenue_paise: number; created_by: string; sent_at: string | null; created_at: string;
 }
 export interface MessageLogRow {
-  id: string; shop_id: string | null; customer_id: string; campaign_id: string | null; template: string; channel: MessageChannel; to: string;
+  id: string; shop_id: string | null; customer_id: string | null; campaign_id: string | null; template: string; channel: MessageChannel; to: string;
   body: string; status: MessageStatus; provider_message_id: string | null; cost_paise: number; error: string | null; created_at: string; updated_at: string;
 }
 export interface WalletTransactionRow {

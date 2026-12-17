@@ -13,6 +13,7 @@ import * as points from "./services/points";
 import * as campaigns from "./services/campaigns";
 import * as billing from "./services/billing";
 import * as reports from "./services/reports";
+import * as messaging from "./services/messaging";
 
 export const r = new Router();
 const OWNER = ["owner"] as const;
@@ -153,12 +154,25 @@ r.get("/public/shops/:slug", "public", (c): PublicShop => {
   const rule = ruleOf(s!.id);
   return { name: s!.name, slug: s!.slug, logo_url: toShop(s!).logo_url, category: s!.category, welcome_bonus: rule.welcome_bonus, points_per_100_rupees: rule.points_per_100_rupees };
 });
+r.post("/public/shops/:slug/join/otp", "public", (c) => {
+  const s = t().shops.find((x) => x.slug === c.params.slug) ?? fail(404, "not_found", "Shop not found");
+  if (s!.status === "suspended") fail(423, "suspended", "This programme is paused");
+  const phone = String(c.body.phone_e164 ?? "");
+  if (!/^\+\d{10,15}$/.test(phone)) fail(400, "bad_phone", "Phone must be E.164");
+  const { otp_id, code } = messaging.issueOtp("join", phone, { shop_id: s!.id, slug: s!.slug });
+  const existingCustomer = t().customers.find((x) => x.phone_e164 === phone);
+  messaging.sendTemplate(null, existingCustomer?.id ?? null, "login_otp", { code }, null, phone);
+  return { otp_id, channel: "whatsapp", dev_code: code };
+});
 r.post("/public/shops/:slug/join", "public", (c) => {
   const s = t().shops.find((x) => x.slug === c.params.slug) ?? fail(404, "not_found", "Shop not found");
   if (s!.status === "suspended") fail(423, "suspended", "This programme is paused");
   if (c.body.consent !== true) fail(400, "consent_required", "Consent is required");
-  if (!/^\+\d{10,15}$/.test(String(c.body.phone_e164 ?? ""))) fail(400, "bad_phone", "Phone must be E.164");
-  const { m, enrolled } = points.findOrEnrol(s!, c.body.phone_e164, c.body.name, { referral_code: c.body.referral_code, birthday: c.body.birthday, consent: { source: "qr_join", ip: c.ip } });
+  const phone = String(c.body.phone_e164 ?? "");
+  if (!/^\+\d{10,15}$/.test(phone)) fail(400, "bad_phone", "Phone must be E.164");
+  const verified = messaging.verifyOtp(String(c.body.otp_id ?? ""), String(c.body.code ?? ""), "join");
+  if (verified.phone !== phone || verified.payload?.shop_id !== s!.id) fail(400, "otp_invalid", "Code expired. Request a new one.");
+  const { m, enrolled } = points.findOrEnrol(s!, phone, c.body.name, { referral_code: c.body.referral_code, birthday: c.body.birthday, consent: { source: "qr_join", ip: c.ip } });
   if (!enrolled && !m.whatsapp_opt_in && !m.opted_out_at) { m.whatsapp_opt_in = true; m.consent_source = "qr_join"; m.consent_at = nowIso(); m.consent_ip = c.ip; } // counter member now consents via QR
   return { enrolled, points_balance: m.points_balance, referral_code: m.referral_code };
 });

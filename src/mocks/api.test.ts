@@ -60,14 +60,17 @@ describe("points ledger", () => {
     expect(r.enrolled).toBe(true);
     expect(r.membership).toMatchObject({ points_balance: 60, whatsapp_opt_in: false, consent_source: null });
     setAccessToken(null);
-    await api.post("/public/shops/brew-and-bake/join", { phone_e164: "+919811144455", name: "QR Person", consent: true });
+    await expect(api.post("/public/shops/brew-and-bake/join", { phone_e164: "+919811144455", name: "QR Person", consent: true, otp_id: "missing", code: "000000" })).rejects.toThrow();
+    const joinOtp1 = await api.post<{ otp_id: string; dev_code: string }>("/public/shops/brew-and-bake/join/otp", { phone_e164: "+919811144455" });
+    await api.post("/public/shops/brew-and-bake/join", { phone_e164: "+919811144455", name: "QR Person", consent: true, otp_id: joinOtp1.otp_id, code: joinOtp1.dev_code });
     const m = getDb().tables.memberships.find((x) => getDb().tables.customers.find((c) => c.id === x.customer_id)?.phone_e164 === "+919811144455")!;
     expect(m).toMatchObject({ whatsapp_opt_in: true, consent_source: "qr_join" });
     expect(m.consent_at).toBeTruthy();
   });
 
   it("referral: both members get the bonus on the first purchase", async () => {
-    await api.post("/public/shops/brew-and-bake/join", { phone_e164: "+919811155566", name: "Friend", consent: true, referral_code: "AARA10" });
+    const joinOtp2 = await api.post<{ otp_id: string; dev_code: string }>("/public/shops/brew-and-bake/join/otp", { phone_e164: "+919811155566" });
+    await api.post("/public/shops/brew-and-bake/join", { phone_e164: "+919811155566", name: "Friend", consent: true, referral_code: "AARA10", otp_id: joinOtp2.otp_id, code: joinOtp2.dev_code });
     await loginAs("staff@demo.in");
     const referrerBefore = (await lookup(AARAV)).points_balance;
     const r = await earn("+919811155566", 20000, "ref1");

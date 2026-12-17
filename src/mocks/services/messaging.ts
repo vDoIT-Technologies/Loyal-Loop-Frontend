@@ -10,16 +10,24 @@ import { nowIso, sha256, uuid } from "../db/util";
 import { fail, HttpError } from "../router";
 import { fillTemplate } from "./common";
 
-export function sendTemplate(shop: ShopRow | null, customerId: string, templateName: string, vars: Record<string, string | number>, campaignId: string | null = null): MessageLogRow {
+export function sendTemplate(
+  shop: ShopRow | null,
+  customerId: string | null,
+  templateName: string,
+  vars: Record<string, string | number>,
+  campaignId: string | null = null,
+  toOverride?: string,
+): MessageLogRow {
   const tb = t();
   const tpl = tb.whatsapp_templates.find((x) => x.name === templateName) ?? fail(500, "no_template", `Template ${templateName} missing`);
-  const cust = tb.customers.find((c) => c.id === customerId)!;
+  const cust = customerId ? tb.customers.find((c) => c.id === customerId) : undefined;
+  const to = toOverride ?? cust?.phone_e164 ?? "";
   const pricing = tb.platform_pricing[0];
   const price = tpl.category === "marketing" ? pricing.marketing_paise : tpl.category === "authentication" ? pricing.authentication_paise : pricing.utility_paise;
   const now = nowIso();
   const msg: MessageLogRow = {
-    id: uuid(), shop_id: shop?.id ?? null, customer_id: customerId, campaign_id: campaignId, template: tpl.name, channel: "whatsapp",
-    to: cust.phone_e164, body: fillTemplate(tpl.body, vars), status: "queued", provider_message_id: null, cost_paise: 0, error: null, created_at: now, updated_at: now,
+    id: uuid(), shop_id: shop?.id ?? null, customer_id: cust?.id ?? null, campaign_id: campaignId, template: tpl.name, channel: "whatsapp",
+    to, body: fillTemplate(tpl.body, vars), status: "queued", provider_message_id: null, cost_paise: 0, error: null, created_at: now, updated_at: now,
   };
   if (tpl.status !== "approved") { msg.status = "skipped"; msg.error = "template_not_approved"; }
   else if (shop && !campaignId && shop.wallet_balance_paise < price) { msg.status = "failed"; msg.error = "wallet_insufficient"; }

@@ -193,7 +193,9 @@ export const exportMembersCsv = () => api.get<string>("/reports/members.csv");
 
 // ---------------- customer
 export const usePublicShop = (slug: string) => useQuery({ queryKey: ["public-shop", slug], queryFn: () => api.get<PublicShop>(`/public/shops/${slug}`), retry: false });
-export const joinShop = (slug: string, b: { phone_e164: string; name: string; birthday?: string; referral_code?: string; consent: true }) =>
+export const joinOtp = (slug: string, phone_e164: string) =>
+  api.post<{ otp_id: string; channel: string; dev_code?: string }>(`/public/shops/${slug}/join/otp`, { phone_e164 });
+export const joinShop = (slug: string, b: { phone_e164: string; name: string; birthday?: string; referral_code?: string; consent: true; otp_id: string; code: string }) =>
   api.post<{ enrolled: boolean; points_balance: number; referral_code: string }>(`/public/shops/${slug}/join`, b);
 export const useMyMemberships = (enabled = true) => useQuery({ queryKey: qk.me, queryFn: () => api.get<CustomerMembershipView[]>("/me/memberships"), enabled });
 export function useSetOptIn() {
