@@ -9,6 +9,9 @@ import { Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn, formatDate, formatPaise } from "@/lib/utils";
 import { toastError } from "@/lib/errors";
+import { Pagination } from "@/components/ui/pagination";
+import { useClientPagination } from "@/hooks/usePagination";
+
 import type { SubscriptionStatus, SubscriptionView } from "@/api/types";
 
 const STATUS_TEXT: Record<SubscriptionStatus, (v: SubscriptionView) => string> = {
@@ -21,6 +24,7 @@ const STATUS_TEXT: Record<SubscriptionStatus, (v: SubscriptionView) => string> =
 
 export default function Subscription() {
   const plans = usePlans(); const sub = useSubscription(); const change = useChangePlan();
+  const inv = useClientPagination(sub.data?.invoices);
   const current = sub.data?.subscription.plan;
   return (
     <>
@@ -51,11 +55,13 @@ export default function Subscription() {
         <CardContent className="px-2">
           <Table>
             <TableHeader><TableRow><TableHead>Invoice</TableHead><TableHead>Period</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">GST</TableHead><TableHead className="text-right">Total</TableHead><TableHead /></TableRow></TableHeader>
-            <TableBody>{sub.data?.invoices.map((i) => (
+            <TableBody>{inv.pageItems.map((i) => (
               <TableRow key={i.id}><TableCell className="font-medium">{i.invoice_no}</TableCell><TableCell className="text-muted-foreground">{formatDate(i.period_start)} – {formatDate(i.period_end)}</TableCell><TableCell className="text-right">{formatPaise(i.amount_paise, { decimals: true })}</TableCell><TableCell className="text-right">{formatPaise(i.gst_paise, { decimals: true })}</TableCell><TableCell className="text-right font-semibold">{formatPaise(i.total_paise, { decimals: true })}</TableCell>
                 <TableCell><Button size="sm" variant="ghost" disabled={!i.pdf_url} onClick={() => toast.info("Invoice PDF is rendered by Puppeteer in the worker and opened via its signed S3 URL (pdf_url)")}><FileText /> PDF</Button></TableCell></TableRow>
             ))}</TableBody>
           </Table>
+          {sub.data && sub.data.invoices.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">No invoices yet — your first one is issued when the trial converts to a paid plan.</p>}
+          <Pagination className="mx-3 mt-2" page={inv.page} totalPages={inv.totalPages} total={inv.total} onPageChange={inv.setPage} />
         </CardContent>
       </Card>
     </>

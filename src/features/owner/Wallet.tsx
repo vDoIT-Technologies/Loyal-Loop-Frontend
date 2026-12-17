@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Wallet as WalletIcon, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { useTopup, useWallet } from "@/api/hooks";
+import { useTopup, useWallet, useWalletTransactions } from "@/api/hooks";
+import { Pagination } from "@/components/ui/pagination";
+import { usePageState } from "@/hooks/usePagination";
 import type { WalletTxnType } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +19,8 @@ const TXN: Record<WalletTxnType, "success" | "secondary" | "warning" | "outline"
 
 export default function Wallet() {
   const { data } = useWallet(); const topup = useTopup();
+  const [page, setPage] = usePageState();
+  const txns = useWalletTransactions(page);
   const [amt, setAmt] = useState("500");
   const go = () => {
     const p = rupeesToPaise(amt); if (!(p >= 10000)) return toast.error("Minimum top-up is ₹100");
@@ -50,17 +54,18 @@ export default function Wallet() {
         </div>
         <Card>
           <CardHeader><CardTitle>Transactions</CardTitle><CardDescription>Append-only wallet ledger</CardDescription></CardHeader>
-          <CardContent className="max-h-[560px] overflow-auto px-2">
-            {!data ? <Skeleton className="h-60" /> : (
+          <CardContent className="px-2">
+            {!txns.data ? <Skeleton className="h-60" /> : (
               <Table>
                 <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Type</TableHead><TableHead>Note</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">Balance</TableHead></TableRow></TableHeader>
-                <TableBody>{data.transactions.map((t) => (
+                <TableBody>{txns.data.items.map((t) => (
                   <TableRow key={t.id}><TableCell className="text-xs">{formatDate(t.created_at, true)}</TableCell><TableCell><Badge variant={TXN[t.type]} className="capitalize">{t.type}</Badge></TableCell><TableCell className="max-w-56 truncate text-xs text-muted-foreground">{t.note}</TableCell>
                     <TableCell className={cn("text-right font-semibold tabular-nums", t.amount_paise < 0 ? "text-red-600" : "text-emerald-700")}>{t.amount_paise > 0 ? "+" : ""}{formatPaise(t.amount_paise, { decimals: true })}</TableCell>
                     <TableCell className="text-right text-muted-foreground tabular-nums">{formatPaise(t.balance_after_paise, { decimals: true })}</TableCell></TableRow>
                 ))}</TableBody>
               </Table>
             )}
+            {txns.data && <Pagination className="mx-3 mt-2" page={txns.data.page} totalPages={txns.data.total_pages} total={txns.data.total} limit={txns.data.limit} onPageChange={setPage} loading={txns.isPlaceholderData} />}
           </CardContent>
         </Card>
       </div>

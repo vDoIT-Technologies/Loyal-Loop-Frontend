@@ -17,7 +17,8 @@ export function DevDock() {
             <Link to="/dev/inbox" onClick={() => setOpen(false)} className="text-white/80 hover:text-white"><ExternalLink className="size-4" /></Link>
             <button onClick={() => setOpen(false)}><X className="size-4" /></button>
           </div>
-          <div className="flex-1 overflow-y-auto bg-[#e5ddd5] p-3"><InboxList messages={data ?? []} compact /></div>
+          <div className="flex-1 overflow-y-auto bg-[#e5ddd5] p-3"><InboxList messages={(data ?? []).slice(0, 10)} compact />
+            {(data?.length ?? 0) > 10 && <Link to="/dev/inbox" onClick={() => setOpen(false)} className="mt-3 block text-center text-xs font-semibold text-[#075e54]">View all {data!.length} messages →</Link>}</div>
         </div>
       )}
       <button onClick={() => setOpen(!open)} className="ml-auto flex items-center gap-2 rounded-full bg-[#25d366] px-4 py-3 text-sm font-bold text-white shadow-lg hover:brightness-95">

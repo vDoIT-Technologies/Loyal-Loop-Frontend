@@ -1,10 +1,10 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, USE_MOCKS } from "./client";
 import type {
   AuditLog, Campaign, CustomerMembershipView, DashboardStats, EarnInput, EarnResult, LoyaltyRule, LoyaltyRuleInput, MemberRow,
-  MessageLog, Outlet, Plan, PlanCode, PlatformPricing, PointsLedger, PublicShop, Reward, Segment, SegmentKey, Session, Shop, SignupInput,
-  Subscription, SubscriptionView, TemplateStatus, TopupOrder, User, WalletView, WhatsAppTemplate, Membership,
+  MessageLog, Outlet, Paginated, Plan, PlanCode, PlatformPricing, PointsLedger, PublicShop, Reward, Segment, SegmentKey, Session, Shop, SignupInput,
+  Subscription, SubscriptionView, TemplateStatus, TopupOrder, User, WalletTransaction, WalletView, WhatsAppTemplate, Membership,
 } from "./types";
 
 export const qk = {
@@ -13,20 +13,21 @@ export const qk = {
   staff: ["staff"] as const,
   rule: ["rule"] as const,
   rewards: ["rewards"] as const,
-  members: (q = "", seg = "") => ["members", q, seg] as const,
+  members: (q = "", seg = "", page = 1) => ["members", q, seg, page] as const,
   member: (id: string) => ["member", id] as const,
   segments: ["segments"] as const,
-  campaigns: ["campaigns"] as const,
+  campaigns: (page = 1) => ["campaigns", page] as const,
   templates: ["templates"] as const,
   wallet: ["wallet"] as const,
+  walletTxns: (page = 1) => ["wallet", "transactions", page] as const,
   subscription: ["subscription"] as const,
   plans: ["plans"] as const,
   dashboard: ["dashboard"] as const,
-  audit: ["audit"] as const,
-  messages: ["messages"] as const,
+  audit: (page = 1) => ["audit", page] as const,
+  messages: (page = 1) => ["messages", page] as const,
   inbox: ["dev-inbox"] as const,
   me: ["me-memberships"] as const,
-  adminShops: ["admin-shops"] as const,
+  adminShops: (page = 1) => ["admin-shops", page] as const,
   adminPricing: ["admin-pricing"] as const,
 };
 
@@ -50,7 +51,7 @@ function useInvalidate() {
 export const useShop = () => useQuery({ queryKey: qk.shop, queryFn: () => api.get<Shop>("/shop") });
 export function useUpdateShop() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: Partial<Shop>) => api.patch<Shop>("/shop", b), onSuccess: () => inv(qk.shop, qk.audit) });
+  return useMutation({ mutationFn: (b: Partial<Shop>) => api.patch<Shop>("/shop", b), onSuccess: () => inv(qk.shop, ["audit"]) });
 }
 export const useOutlets = () => useQuery({ queryKey: qk.outlets, queryFn: () => api.get<Outlet[]>("/outlets") });
 export function useCreateOutlet() {
@@ -60,7 +61,7 @@ export function useCreateOutlet() {
 export const useStaff = () => useQuery({ queryKey: qk.staff, queryFn: () => api.get<User[]>("/staff") });
 export function useInviteStaff() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { name: string; email: string; outlet_id: string }) => api.post<User & { invite_sent_to: string; dev_invite_link?: string }>("/staff", b), onSuccess: () => inv(qk.staff, qk.audit) });
+  return useMutation({ mutationFn: (b: { name: string; email: string; outlet_id: string }) => api.post<User & { invite_sent_to: string; dev_invite_link?: string }>("/staff", b), onSuccess: () => inv(qk.staff, ["audit"]) });
 }
 export function useToggleStaff() {
   const inv = useInvalidate();
@@ -69,7 +70,7 @@ export function useToggleStaff() {
 export const useRule = () => useQuery({ queryKey: qk.rule, queryFn: () => api.get<LoyaltyRule>("/loyalty-rule") });
 export function useSaveRule() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: LoyaltyRuleInput) => api.put<LoyaltyRule>("/loyalty-rule", b), onSuccess: () => inv(qk.rule, qk.audit) });
+  return useMutation({ mutationFn: (b: LoyaltyRuleInput) => api.put<LoyaltyRule>("/loyalty-rule", b), onSuccess: () => inv(qk.rule, ["audit"]) });
 }
 export const useRewards = () => useQuery({ queryKey: qk.rewards, queryFn: () => api.get<Reward[]>("/rewards") });
 export function useSaveReward() {
@@ -81,8 +82,13 @@ export function useSaveReward() {
 }
 
 // ---------------- members & points
-export const useMembers = (q = "", segment = "") =>
-  useQuery({ queryKey: qk.members(q, segment), queryFn: () => api.get<MemberRow[]>("/members", { q, segment }), placeholderData: (p) => p });
+/** Paged list query: ?page&limit=10. Keeps the previous page on screen while the next loads. */
+const paged = <T>(path: string, page: number, extra: Record<string, string | undefined> = {}) =>
+  api.get<Paginated<T>>(path, { ...extra, page, limit: PAGE_LIMIT });
+export const PAGE_LIMIT = 10;
+
+export const useMembers = (q = "", segment = "", page = 1) =>
+  useQuery({ queryKey: qk.members(q, segment, page), queryFn: () => paged<MemberRow>("/members", page, { q, segment }), placeholderData: keepPreviousData });
 export const useMember = (id: string) =>
   useQuery({ queryKey: qk.member(id), queryFn: () => api.get<MemberRow & { ledger: PointsLedger[] }>(`/members/${id}`), enabled: !!id });
 export const lookupMember = (phone: string) => api.get<MemberRow | null>("/members/lookup", { phone });
@@ -103,7 +109,7 @@ export function useAdjust() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: (b: { membership_id: string; points: number; reason: string }) => api.post<PointsLedger>("/points/adjust", b),
-    onSuccess: (_d, v) => inv(qk.member(v.membership_id), ["members"], qk.audit),
+    onSuccess: (_d, v) => inv(qk.member(v.membership_id), ["members"], ["audit"]),
   });
 }
 export const redemptionApi = {
@@ -114,24 +120,27 @@ export const redemptionApi = {
 // ---------------- campaigns
 export const useSegments = () => useQuery({ queryKey: qk.segments, queryFn: () => api.get<Segment[]>("/segments") });
 export const useTemplates = () => useQuery({ queryKey: qk.templates, queryFn: () => api.get<WhatsAppTemplate[]>("/templates") });
-export const useCampaigns = () => useQuery({ queryKey: qk.campaigns, queryFn: () => api.get<Campaign[]>("/campaigns") });
+export const useCampaigns = (page = 1) =>
+  useQuery({ queryKey: qk.campaigns(page), queryFn: () => paged<Campaign>("/campaigns", page), placeholderData: keepPreviousData });
 export const estimateCampaign = (segment_key: SegmentKey) =>
   api.post<{ count: number; reachable: number; excluded: number; estimated_cost_paise: number; wallet_balance_paise: number; quiet_hours: boolean }>("/campaigns/estimate", { segment_key });
 export function useCreateCampaign() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: (b: { name: string; segment_key: SegmentKey; template_id: string; offer: string; scheduled_at?: string }) => api.post<Campaign>("/campaigns", b),
-    onSuccess: () => inv(qk.campaigns, qk.wallet, qk.segments, qk.dashboard),
+    onSuccess: () => inv(["campaigns"], qk.wallet, qk.segments, qk.dashboard),
   });
 }
 export function useRetryCampaign() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`), onSuccess: () => inv(qk.campaigns, qk.wallet) });
+  return useMutation({ mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`), onSuccess: () => inv(["campaigns"], qk.wallet) });
 }
 export const aiWrite = (segment_key: SegmentKey, goal: string) => api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", { segment_key, goal });
 
 // ---------------- wallet & subscription
 export const useWallet = () => useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet") });
+export const useWalletTransactions = (page = 1) =>
+  useQuery({ queryKey: qk.walletTxns(page), queryFn: () => paged<WalletTransaction>("/wallet/transactions", page), placeholderData: keepPreviousData });
 export function useTopup() {
   const inv = useInvalidate();
   return useMutation({
@@ -171,13 +180,15 @@ export const usePlans = () => useQuery({ queryKey: qk.plans, queryFn: () => api.
 export const useSubscription = () => useQuery({ queryKey: qk.subscription, queryFn: () => api.get<SubscriptionView>("/subscription") });
 export function useChangePlan() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (plan: PlanCode) => api.post<Subscription>("/subscription/change", { plan }), onSuccess: () => inv(qk.subscription, qk.shop, qk.audit) });
+  return useMutation({ mutationFn: (plan: PlanCode) => api.post<Subscription>("/subscription/change", { plan }), onSuccess: () => inv(qk.subscription, qk.shop, ["audit"]) });
 }
 
 // ---------------- reports
 export const useDashboard = () => useQuery({ queryKey: qk.dashboard, queryFn: () => api.get<DashboardStats>("/reports/dashboard") });
-export const useAudit = () => useQuery({ queryKey: qk.audit, queryFn: () => api.get<AuditLog[]>("/audit-logs") });
-export const useMessages = () => useQuery({ queryKey: qk.messages, queryFn: () => api.get<MessageLog[]>("/messages") });
+export const useAudit = (page = 1) =>
+  useQuery({ queryKey: qk.audit(page), queryFn: () => paged<AuditLog>("/audit-logs", page), placeholderData: keepPreviousData });
+export const useMessages = (page = 1) =>
+  useQuery({ queryKey: qk.messages(page), queryFn: () => paged<MessageLog>("/messages", page), placeholderData: keepPreviousData });
 export const exportMembersCsv = () => api.get<string>("/reports/members.csv");
 
 // ---------------- customer
@@ -194,10 +205,13 @@ export function useSetOptIn() {
 
 // ---------------- admin
 export type AdminShop = Shop & { members: number; outlets: number; messages_30d: number; owner?: string };
-export const useAdminShops = () => useQuery({ queryKey: qk.adminShops, queryFn: () => api.get<AdminShop[]>("/admin/shops") });
+export const useAdminStats = () =>
+  useQuery({ queryKey: ["admin-stats"], queryFn: () => api.get<{ shops: number; on_trial: number; mrr_paise: number; messages_30d: number }>("/admin/stats") });
+export const useAdminShops = (page = 1) =>
+  useQuery({ queryKey: qk.adminShops(page), queryFn: () => paged<AdminShop>("/admin/shops", page), placeholderData: keepPreviousData });
 export function useAdminUpdateShop() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: ({ id, ...b }: { id: string; status?: Shop["status"]; ai_enabled?: boolean }) => api.patch<Shop>(`/admin/shops/${id}`, b), onSuccess: () => inv(qk.adminShops) });
+  return useMutation({ mutationFn: ({ id, ...b }: { id: string; status?: Shop["status"]; ai_enabled?: boolean }) => api.patch<Shop>(`/admin/shops/${id}`, b), onSuccess: () => inv(["admin-shops"], ["admin-stats"]) });
 }
 export const useAdminPricing = () => useQuery({ queryKey: qk.adminPricing, queryFn: () => api.get<{ pricing: PlatformPricing; plans: Plan[] }>("/admin/pricing") });
 export function useSaveAdminPricing() {

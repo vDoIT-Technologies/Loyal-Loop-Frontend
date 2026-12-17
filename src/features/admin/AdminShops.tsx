@@ -1,5 +1,7 @@
 import { toast } from "sonner";
-import { useAdminShops, useAdminUpdateShop } from "@/api/hooks";
+import { useAdminShops, useAdminStats, useAdminUpdateShop } from "@/api/hooks";
+import { Pagination } from "@/components/ui/pagination";
+import { usePageState } from "@/hooks/usePagination";
 import type { ShopStatus } from "@/api/types";
 import { PageHeader, Stat } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,16 +16,17 @@ import { toastError } from "@/lib/errors";
 const ST: Record<ShopStatus, "success" | "warning" | "destructive" | "secondary"> = { active: "success", trial: "warning", past_due: "destructive", suspended: "destructive" };
 
 export default function AdminShops() {
-  const { data } = useAdminShops(); const upd = useAdminUpdateShop();
-  const mrr = data?.filter((s) => s.status === "active").reduce((a, s) => a + (s.plan === "basic" ? 29900 : s.plan === "growth" ? 59900 : 79900 * s.outlets), 0) ?? 0;
+  const [page, setPage] = usePageState();
+  const { data: res, isPlaceholderData } = useAdminShops(page); const stats = useAdminStats().data; const upd = useAdminUpdateShop();
+  const data = res?.items;
   return (
     <>
       <PageHeader title="Shops" description="All tenants on the platform" />
       <div className="mb-6 grid gap-4 sm:grid-cols-4">
-        <Stat label="Shops" value={data?.length ?? "—"} />
-        <Stat label="On trial" value={data?.filter((s) => s.status === "trial").length ?? "—"} />
-        <Stat label="MRR (ex-GST)" value={formatPaise(mrr)} />
-        <Stat label="Messages / 30d" value={data?.reduce((a, s) => a + s.messages_30d, 0) ?? "—"} />
+        <Stat label="Shops" value={stats?.shops ?? "—"} />
+        <Stat label="On trial" value={stats?.on_trial ?? "—"} />
+        <Stat label="MRR (ex-GST)" value={stats ? formatPaise(stats.mrr_paise) : "—"} />
+        <Stat label="Messages / 30d" value={stats?.messages_30d ?? "—"} />
       </div>
       <Card><CardContent className="px-2 pt-4">
         {!data ? <Skeleton className="h-40" /> : (
@@ -44,6 +47,7 @@ export default function AdminShops() {
             ))}</TableBody>
           </Table>
         )}
+        {res && <Pagination className="mx-3 mt-2" page={res.page} totalPages={res.total_pages} total={res.total} limit={res.limit} onPageChange={setPage} loading={isPlaceholderData} />}
       </CardContent></Card>
     </>
   );

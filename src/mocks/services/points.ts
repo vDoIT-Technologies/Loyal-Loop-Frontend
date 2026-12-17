@@ -8,7 +8,7 @@ import { t } from "../db/store";
 import { appendLedger } from "../db/ops";
 import { DAY, nowIso, uuid } from "../db/util";
 import { fail, type Ctx } from "../router";
-import { audit, istDayKey, istStartOfDay, ruleOf, shopOf, toMemberRow } from "./common";
+import { audit, istDayKey, istStartOfDay, paginate, ruleOf, shopOf, toMemberRow } from "./common";
 import { canReceiveUtility, issueOtp, sendTemplate, verifyOtp } from "./messaging";
 
 const referralCode = (name: string | null) => ((name ?? "LOOP").replace(/[^A-Za-z]/g, "").slice(0, 4).toUpperCase() || "LOOP").padEnd(4, "X") + String(Math.floor(10 + Math.random() * 90));
@@ -47,9 +47,9 @@ export function listMembers(c: Ctx, segmentMembers: (shopId: string, key: string
   const s = shopOf(c); const q = (c.query.get("q") ?? "").toLowerCase().trim(); const seg = c.query.get("segment");
   const base = seg ? segmentMembers(s.id, seg) : t().memberships.filter((m) => m.shop_id === s.id);
   const digits = q.replace(/\D/g, "");
-  return base.map(toMemberRow)
+  return paginate(c, base.map(toMemberRow)
     .filter((r) => !q || (digits && r.customer.phone_e164.includes(digits)) || (r.customer.name ?? "").toLowerCase().includes(q))
-    .sort((a, b) => (b.last_visit_at ?? "").localeCompare(a.last_visit_at ?? ""));
+    .sort((a, b) => (b.last_visit_at ?? "").localeCompare(a.last_visit_at ?? "") || a.id.localeCompare(b.id)));
 }
 
 export function lookup(c: Ctx) {

@@ -13,6 +13,9 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, Field, Skeleton } from "@/components/ui/misc";
 import { toastError } from "@/lib/errors";
+import { Pagination } from "@/components/ui/pagination";
+import { useClientPagination } from "@/hooks/usePagination";
+
 
 function RulesCard() {
   const { data: rule } = useRule(); const save = useSaveRule();
@@ -80,6 +83,7 @@ function RewardDialog({ reward, onClose }: { reward: Partial<Reward> | null; onC
 
 function RewardsCard() {
   const { data } = useRewards(); const save = useSaveReward();
+  const pg = useClientPagination(data);
   const [edit, setEdit] = useState<Partial<Reward> | null | false>(false);
   return (
     <Card>
@@ -89,7 +93,7 @@ function RewardsCard() {
       </CardHeader>
       <CardContent className="space-y-2">
         {!data ? <Skeleton className="h-40" /> : data.length === 0 ? <EmptyState icon={<Gift />} title="No rewards yet" hint="Add something simple like a free drink." /> :
-          data.map((r) => (
+          pg.pageItems.map((r) => (
             <div key={r.id} className="flex items-center gap-3 rounded-lg border p-3">
               <div className="grid size-10 place-items-center rounded-lg bg-amber-100 text-sm font-bold text-amber-800">{r.points_cost}</div>
               <div className="flex-1"><div className={`font-medium ${r.active ? "" : "text-muted-foreground line-through"}`}>{r.title}</div><div className="text-xs text-muted-foreground">{r.points_cost} points</div></div>
@@ -97,6 +101,7 @@ function RewardsCard() {
               <Switch checked={r.active} onCheckedChange={(v) => save.mutate({ ...r, active: v }, { onError: toastError })} />
             </div>
           ))}
+        <Pagination page={pg.page} totalPages={pg.totalPages} total={pg.total} onPageChange={pg.setPage} />
       </CardContent>
       {edit !== false && <RewardDialog reward={edit} onClose={() => setEdit(false)} />}
     </Card>

@@ -1,5 +1,5 @@
 /** Shared service helpers: tenancy from token, serializers (row → API JSON), audit log, template filling. */
-import type { Invoice, MemberRow, Shop, User } from "@/api/types";
+import type { Invoice, MemberRow, Paginated, Shop, User } from "@/api/types";
 import type { InvoiceRow, LoyaltyRuleRow, MembershipRow, ShopRow, UserRow } from "@/types/db";
 import { getDb, t } from "../db/store";
 import { nowIso } from "../db/util";
@@ -39,3 +39,12 @@ export const istDate = (d = new Date()) => new Date(d.getTime() + IST_OFFSET);
 export const istHour = (d = new Date()) => istDate(d).getUTCHours();
 export const istDayKey = (d: Date | string) => istDate(new Date(d)).toISOString().slice(0, 10);
 export const istStartOfDay = (d = new Date()) => { const k = istDayKey(d); return new Date(Date.parse(k + "T00:00:00Z") - IST_OFFSET); };
+
+/** ?page=1&limit=10 (limit 1–100). Same contract as the Express API's paginate middleware. */
+export function paginate<T>(c: Ctx, rows: T[]): Paginated<T> {
+  const limit = Math.min(100, Math.max(1, Number.parseInt(c.query.get("limit") ?? "10", 10) || 10));
+  const total = rows.length;
+  const total_pages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(total_pages, Math.max(1, Number.parseInt(c.query.get("page") ?? "1", 10) || 1));
+  return { items: rows.slice((page - 1) * limit, page * limit), page, limit, total, total_pages };
+}

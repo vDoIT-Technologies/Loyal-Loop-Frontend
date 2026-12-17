@@ -24,7 +24,7 @@ function SetupChecklist() {
     { done: (rewards.data?.length ?? 0) > 0, label: "Add at least one reward", to: "/app/loyalty" },
     { done: (staff.data?.length ?? 0) > 0, label: "Invite a staff member", to: "/app/team" },
     { done: (wallet.data?.balance_paise ?? 0) > 0, label: "Top up the message wallet", to: "/app/wallet" },
-    { done: (members.data?.length ?? 0) > 0, label: "Add points for your first customer", to: "/staff" },
+    { done: (members.data?.total ?? 0) > 0, label: "Add points for your first customer", to: "/staff" },
   ];
   const left = items.filter((i) => !i.done).length;
   if (left === 0) return null;
