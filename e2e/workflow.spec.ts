@@ -26,6 +26,11 @@ test("customer joins via QR link and sees points", async ({ page }) => {
   await page.locator("input[name=name]").fill("Test User");
   await page.locator("input[name=consent]").check();
   await page.getByRole("button", { name: /Join & get points/ }).click();
+  const devBanner = page.getByText(/Dev:.*code/);
+  await expect(devBanner).toBeVisible();
+  const code = (await devBanner.innerText()).match(/(\d{6})/)?.[1] ?? "";
+  await page.getByPlaceholder("••••••").fill(code);
+  await page.getByRole("button", { name: /Confirm & join/ }).click();
   await expect(page.getByText("You're in!")).toBeVisible();
 });
 
