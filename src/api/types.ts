@@ -133,23 +133,54 @@ export const earnSchema = z.object({ phone, amount: rupees, bill_no: z.string().
 export type EarnForm = z.infer<typeof earnSchema>;
 export interface EarnInput { phone_e164: string; bill_amount_paise: number; bill_no?: string; name?: string; outlet_id?: string | null }
 
-export const ruleSchema = z.object({
-  points_per_100_rupees: z.coerce.number().int().min(1).max(100),
-  min_bill_rupees: z.coerce.number().min(0),
-  expiry_days: z.coerce.number().int().min(0).max(1095),
-  welcome_bonus: z.coerce.number().int().min(0),
-  referral_bonus: z.coerce.number().int().min(0),
-  birthday_bonus: z.coerce.number().int().min(0),
-  max_bill_rupees: z.coerce.number().min(1),
-  staff_daily_points_limit: z.coerce.number().int().min(1),
+export const shopSettingsSchema = z.object({
+  name: z.string().trim().min(2, "Shop name must be at least 2 characters"),
+  category: z.enum(["cafe", "bakery", "salon", "gym", "clothing", "grocery", "other"]),
+  state: z.string().trim().min(2, "State is required"),
+  gst_number: z
+    .string()
+    .trim()
+    .refine((v) => gstinRegex.test(v.toUpperCase()), "Invalid GSTIN")
+    .optional(),
 });
+export type ShopSettingsForm = z.input<typeof shopSettingsSchema>;
+
+export const outletSchema = z.object({
+  name: z.string().trim().min(1, "Name is required"),
+  address: z.string().trim().min(1, "Address is required"),
+});
+export type OutletForm = z.input<typeof outletSchema>;
+
+export const ruleSchema = z
+  .object({
+    points_per_100_rupees: z.coerce.number().int().min(1).max(100),
+    min_bill_rupees: z.coerce.number().min(0),
+    expiry_days: z.coerce.number().int().min(0).max(1095),
+    welcome_bonus: z.coerce.number().int().min(0),
+    referral_bonus: z.coerce.number().int().min(0),
+    birthday_bonus: z.coerce.number().int().min(0),
+    max_bill_rupees: z.coerce.number().min(1, "Max bill must be at least ₹1"),
+    staff_daily_points_limit: z.coerce.number().int().min(1),
+  })
+  .refine((v) => Number(v.max_bill_rupees) >= Number(v.min_bill_rupees), {
+    message: "Max bill must be at least the minimum bill",
+    path: ["max_bill_rupees"],
+  });
 export type RuleForm = z.input<typeof ruleSchema>;
 
-export const rewardSchema = z.object({ title: z.string().min(2), points_cost: z.coerce.number().int().min(1), active: z.boolean() });
+export const rewardSchema = z.object({
+  title: z.string().trim().min(2, "Reward title is required"),
+  points_cost: z.coerce.number().int("Points must be a whole number").min(1, "Points must be > 0"),
+  active: z.boolean(),
+});
 export type RewardForm = z.input<typeof rewardSchema>;
 
-export const staffSchema = z.object({ name: z.string().min(2), email: z.email(), outlet_id: z.string().min(1, "Pick an outlet") });
-export type StaffForm = z.infer<typeof staffSchema>;
+export const staffSchema = z.object({
+  name: z.string().trim().min(2, "Name is required"),
+  email: z.string().trim().pipe(z.email("Enter a valid email")),
+  outlet_id: z.string().min(1, "Pick an outlet"),
+});
+export type StaffForm = z.input<typeof staffSchema>;
 
 export const campaignSchema = z.object({
   name: z.string().min(2),
