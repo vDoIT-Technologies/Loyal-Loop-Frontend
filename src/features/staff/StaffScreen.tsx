@@ -19,7 +19,7 @@ import { Logo } from "@/components/layout/Brand";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { cn, formatDate, formatPaise, rupeesToPaise, uuid } from "@/lib/utils";
+import { cn, formatDate, formatPaise, istToday, rupeesToPaise, uuid } from "@/lib/utils";
 import { formatPhone, toE164 } from "@/lib/phone";
 import { errMsg, isForbiddenError, isNotImplementedError, isSuspendedError, toastError } from "@/lib/errors";
 
@@ -341,7 +341,7 @@ function RedeemPanel({ member, e164, loading, error, onDone, log }: {
 function EnrolPanel({ e164, member, onDone, log }: { e164: string | null; member: MemberRow | null; onDone: () => void; log: (a: Activity) => void }) {
   const enrol = useEnrol();
   const [name, setName] = useState(""); const [bday, setBday] = useState(""); const [formErr, setFormErr] = useState<string | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   return (
     <form className="mx-auto max-w-lg space-y-4" onSubmit={(e) => {
       e.preventDefault();
