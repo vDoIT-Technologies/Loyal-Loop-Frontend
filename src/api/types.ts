@@ -7,6 +7,7 @@
  * All money fields are integer paise.
  */
 import { z } from "zod";
+import { toE164 } from "@/lib/phone";
 import type {
   AuditLogRow, CampaignRow, CustomerRow, InvoiceRow, LoyaltyRuleRow, MembershipRow, MessageLogRow, OutletRow, PaymentOrderRow, PlanRow,
   PlatformPricingRow, PointsLedgerRow, RedemptionRow, RewardRow, SegmentKey, ShopRow, SubscriptionRow, UserRole, UserRow,
@@ -85,7 +86,7 @@ export interface EarnResult { ledger: PointsLedger; membership: MemberRow; enrol
 
 // ---------- Request schemas (React Hook Form + Zod) ----------
 
-const phone = z.string().min(10, "Enter a valid mobile number");
+const phone = z.string().trim().refine((v) => toE164(v) !== null, "Enter a valid mobile number");
 const rupees = z.string().regex(/^\d+(\.\d{1,2})?$/, "Enter amount like 349 or 349.50");
 
 export const loginSchema = z.object({
@@ -129,9 +130,34 @@ export const acceptInviteSchema = z
   });
 export type AcceptInviteForm = z.input<typeof acceptInviteSchema>;
 
-export const earnSchema = z.object({ phone, amount: rupees, bill_no: z.string().max(40).optional(), name: z.string().optional() });
-export type EarnForm = z.infer<typeof earnSchema>;
+export const earnSchema = z.object({
+  phone,
+  amount: rupees,
+  bill_no: z.string().trim().max(40, "Max 40 characters").optional(),
+  name: z.string().trim().optional(),
+});
+export type EarnForm = z.input<typeof earnSchema>;
 export interface EarnInput { phone_e164: string; bill_amount_paise: number; bill_no?: string; name?: string; outlet_id?: string | null }
+
+export const enrolMemberSchema = z.object({
+  phone,
+  name: z.string().trim().min(1, "Name is required"),
+  birthday: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && v <= new Date().toISOString().slice(0, 10)),
+      "Enter a valid birth date",
+    )
+    .optional(),
+});
+export type EnrolMemberForm = z.input<typeof enrolMemberSchema>;
+
+export const adjustPointsSchema = z.object({
+  points: z.coerce.number().int("Points must be a whole number").refine((n) => n !== 0, "Points cannot be zero"),
+  reason: z.string().trim().min(1, "Reason is required"),
+});
+export type AdjustPointsForm = z.input<typeof adjustPointsSchema>;
 
 export const shopSettingsSchema = z.object({
   name: z.string().trim().min(2, "Shop name must be at least 2 characters"),
