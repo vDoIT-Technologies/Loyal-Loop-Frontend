@@ -5,7 +5,7 @@ import { Link } from "react-router";
 import { Plus, MapPin, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useCreateOutlet, useInviteStaff, useOutlets, useStaff, useToggleStaff } from "@/api/hooks";
-import { staffSchema, type StaffForm } from "@/api/types";
+import { outletSchema, staffSchema, type OutletForm, type StaffForm } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,7 @@ export default function Team() {
   const staff = useStaff(); const outlets = useOutlets(); const invite = useInviteStaff(); const toggle = useToggleStaff(); const addOutlet = useCreateOutlet();
   const [inv, setInv] = useState(false); const [out, setOut] = useState(false);
   const f = useForm<StaffForm>({ resolver: zodResolver(staffSchema), defaultValues: { name: "", email: "", outlet_id: "" } });
-  const [oName, setOName] = useState(""); const [oAddr, setOAddr] = useState("");
+  const of = useForm<OutletForm>({ resolver: zodResolver(outletSchema), defaultValues: { name: "", address: "" } });
   const staffPg = useClientPagination(staff.data); const outletPg = useClientPagination(outlets.data);
   const outletName = (id: string | null) => outlets.data?.find((o) => o.id === id)?.name ?? "—";
 
@@ -60,20 +60,23 @@ export default function Team() {
       <Dialog open={inv} onOpenChange={setInv}>
         <DialogContent>
           <DialogHeader><DialogTitle>Invite staff</DialogTitle><DialogDescription>We'll email an invite (Nodemailer) with a set-password link.</DialogDescription></DialogHeader>
-          <form className="space-y-3" onSubmit={f.handleSubmit((v) => invite.mutate(v, {
-            onSuccess: (u) => {
-              toast.success(`Invite sent to ${u.invite_sent_to}`, {
-                icon: <Mail className="size-4" />,
-                ...(u.dev_invite_link ? { description: <Link to={u.dev_invite_link} className="underline">Open dev invite link</Link>, duration: 10_000 } : {}),
-              });
-              f.reset();
-              setInv(false);
+          <form className="space-y-3" onSubmit={f.handleSubmit((v) => invite.mutate(
+            { name: v.name.trim(), email: v.email.trim(), outlet_id: v.outlet_id },
+            {
+              onSuccess: (u) => {
+                toast.success(`Invite sent to ${u.invite_sent_to}`, {
+                  icon: <Mail className="size-4" />,
+                  ...(u.dev_invite_link ? { description: <Link to={u.dev_invite_link} className="underline">Open dev invite link</Link>, duration: 10_000 } : {}),
+                });
+                f.reset();
+                setInv(false);
+              },
+              onError: (err) => {
+                applyFieldErrors(err, f.setError, ["name", "email", "outlet_id"]);
+                toastError(err);
+              },
             },
-            onError: (err) => {
-              applyFieldErrors(err, f.setError, ["name", "email", "outlet_id"]);
-              toastError(err);
-            },
-          }))}>
+          ))}>
             <Field label="Name" error={f.formState.errors.name?.message}><Input {...f.register("name")} /></Field>
             <Field label="Email" error={f.formState.errors.email?.message}><Input type="email" {...f.register("email")} /></Field>
             <Field label="Outlet" error={f.formState.errors.outlet_id?.message}><NativeSelect {...f.register("outlet_id")}><option value="">Select…</option>{outlets.data?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</NativeSelect></Field>
@@ -81,12 +84,23 @@ export default function Team() {
           </form>
         </DialogContent>
       </Dialog>
-      <Dialog open={out} onOpenChange={setOut}>
+      <Dialog open={out} onOpenChange={(open) => { setOut(open); if (!open) of.reset(); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Add outlet</DialogTitle></DialogHeader>
-          <Field label="Name"><Input value={oName} onChange={(e) => setOName(e.target.value)} /></Field>
-          <Field label="Address"><Input value={oAddr} onChange={(e) => setOAddr(e.target.value)} /></Field>
-          <DialogFooter><Button disabled={addOutlet.isPending} onClick={() => addOutlet.mutate({ name: oName, address: oAddr }, { onSuccess: () => { toast.success("Outlet added"); setOut(false); setOName(""); setOAddr(""); }, onError: toastError })}>Add</Button></DialogFooter>
+          <form className="space-y-3" onSubmit={of.handleSubmit((v) => addOutlet.mutate(
+            { name: v.name.trim(), address: v.address.trim() },
+            {
+              onSuccess: () => { toast.success("Outlet added"); of.reset(); setOut(false); },
+              onError: (err) => {
+                applyFieldErrors(err, of.setError, ["name", "address"]);
+                toastError(err);
+              },
+            },
+          ))}>
+            <Field label="Name" error={of.formState.errors.name?.message}><Input {...of.register("name")} placeholder="Koramangala" /></Field>
+            <Field label="Address" error={of.formState.errors.address?.message}><Input {...of.register("address")} placeholder="5th Block, Bengaluru" /></Field>
+            <DialogFooter><Button disabled={addOutlet.isPending}>{addOutlet.isPending ? "Adding…" : "Add"}</Button></DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </>
