@@ -9,19 +9,19 @@ import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   CheckCircle2, Gift, LogOut, MessageCircle, ReceiptIndianRupee, UserPlus, LayoutDashboard, KeyRound, Sparkles,
-  Delete, Clock, History, Phone, X, Store, Star,
+  Delete, Clock, History, Phone, X, Store, Star, ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { lookupMember, redemptionApi, useEarn, useEnrol, useOutlets, useRewards, useRule, useShop } from "@/api/hooks";
-import type { EarnResult, MemberRow, Reward } from "@/api/types";
+import type { EarnResult, MemberRow, Outlet, Reward } from "@/api/types";
 import { useAuth } from "@/auth/AuthProvider";
 import { Logo } from "@/components/layout/Brand";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, NativeSelect } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { cn, formatDate, formatPaise, rupeesToPaise, uuid } from "@/lib/utils";
 import { formatPhone, toE164 } from "@/lib/phone";
-import { errMsg, toastError } from "@/lib/errors";
+import { errMsg, isForbiddenError, isNotImplementedError, isSuspendedError, toastError } from "@/lib/errors";
 
 type Tab = "earn" | "redeem" | "enrol";
 type Field = "phone" | "amount";
@@ -30,8 +30,8 @@ interface Activity { id: string; kind: "earn" | "redeem" | "enrol"; name: string
 // ------------------------------------------------------------------ shared pieces
 function useMemberLookup(phone: string) {
   const e164 = toE164(phone);
-  const q = useQuery({ queryKey: ["lookup", e164], queryFn: () => lookupMember(e164!), enabled: !!e164, staleTime: 5_000 });
-  return { e164, member: q.data ?? null, loading: q.isFetching, refetch: q.refetch };
+  const q = useQuery({ queryKey: ["lookup", e164], queryFn: () => lookupMember(e164!), enabled: !!e164, staleTime: 5_000, retry: false });
+  return { e164, member: q.data ?? null, error: q.error, loading: q.isFetching, refetch: q.refetch };
 }
 
 function Keypad({ onKey, className }: { onKey: (k: string) => void; className?: string }) {
@@ -66,13 +66,28 @@ const cleanPhone = (v: string) => v.replace(/[^\d]/g, "").slice(0, 10);
 const cleanAmount = (v: string) => { const s = v.replace(/[^\d.]/g, ""); const [a, b] = s.split("."); return b === undefined ? a.slice(0, 7) : `${a.slice(0, 7)}.${b.slice(0, 2)}`; };
 
 // ------------------------------------------------------------------ customer side panel
-function CustomerCard({ member, e164, loading, rewards, onClear }: { member: MemberRow | null; e164: string | null; loading: boolean; rewards: Reward[]; onClear: () => void }) {
+function CustomerCard({ member, e164, loading, error, rewards, onClear }: {
+  member: MemberRow | null; e164: string | null; loading: boolean; error?: unknown; rewards: Reward[]; onClear: () => void;
+}) {
   if (!e164) return (
     <div className="grid h-full min-h-48 place-items-center rounded-2xl border-2 border-dashed p-6 text-center text-muted-foreground">
       <div><Phone className="mx-auto mb-2 size-8 opacity-50" /><p className="font-medium">Enter the customer's mobile</p><p className="text-sm">Their balance and rewards show here</p></div>
     </div>
   );
   if (loading) return <div className="h-64 animate-pulse rounded-2xl bg-muted" />;
+  if (error) return (
+    <div className="rounded-2xl border border-dashed p-5 text-sm text-muted-foreground">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-semibold text-foreground">{formatPhone(e164)}</p>
+        <button onClick={onClear} className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button>
+      </div>
+      <p className="mt-2">
+        {isNotImplementedError(error)
+          ? "Customer lookup is pending backend BE-025 — you can still add points or enrol below."
+          : errMsg(error)}
+      </p>
+    </div>
+  );
   if (!member) return (
     <div className="rounded-2xl border-2 border-dashed border-[var(--gold)]/60 bg-amber-50/50 p-5">
       <div className="flex items-start justify-between"><Sparkles className="size-7 text-[var(--gold)]" /><button onClick={onClear} className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button></div>
@@ -145,38 +160,66 @@ function SuccessView({ tone, icon, big, title, chips, action, onDone }: { tone: 
 }
 
 // ------------------------------------------------------------------ EARN
-function EarnPanel({ phone, setPhone, e164, member, focus, setFocus, onDone, log }: {
-  phone: string; setPhone: (v: string) => void; e164: string | null; member: MemberRow | null; focus: Field; setFocus: (f: Field) => void; onDone: () => void; log: (a: Activity) => void;
+function EarnPanel({ phone, setPhone, e164, member, lookupError, outlets, userOutletId, focus, setFocus, onDone, log }: {
+  phone: string; setPhone: (v: string) => void; e164: string | null; member: MemberRow | null; lookupError?: unknown;
+  outlets?: Outlet[]; userOutletId?: string | null;
+  focus: Field; setFocus: (f: Field) => void; onDone: () => void; log: (a: Activity) => void;
 }) {
   const { data: rule } = useRule(); const earn = useEarn();
   const [amount, setAmount] = useState(""); const [billNo, setBillNo] = useState(""); const [name, setName] = useState("");
+  const [selectedOutletId, setSelectedOutletId] = useState<string>("");
   const [done, setDone] = useState<EarnResult | null>(null);
   const idemKey = useRef(uuid()); // one key per bill: retries reuse it, next bill gets a fresh one
+  const prevE164 = useRef<string | null>(e164);
   const amountRef = useRef<HTMLInputElement>(null);
   const paise = rupeesToPaise(amount);
   const points = rule && paise > 0 ? Math.floor((paise * rule.points_per_100_rupees) / 10000) : 0;
   const belowMin = !!rule && paise > 0 && paise < rule.min_bill_paise;
+  const aboveMax = !!rule && paise > rule.max_bill_paise;
+  const billTooSmall = !!rule && paise > 0 && !belowMin && !aboveMax && points <= 0;
 
   // jump to amount once a full 10-digit number is typed
   useEffect(() => { if (cleanPhone(phone).length === 10 && focus === "phone") { setFocus("amount"); amountRef.current?.focus(); } }, [phone]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Rotate idempotency key & clear customer name when changing customer phone
+  useEffect(() => {
+    if (prevE164.current !== e164) {
+      prevE164.current = e164;
+      idemKey.current = uuid();
+      setName("");
+      earn.reset();
+    }
+  }, [e164]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const key = (k: string) => {
     if (focus === "phone") setPhone(k === "⌫" ? phone.slice(0, -1) : k === "." ? phone : cleanPhone(phone + k));
     else setAmount(k === "⌫" ? amount.slice(0, -1) : cleanAmount(amount + k));
   };
-  const reset = () => { setAmount(""); setBillNo(""); setName(""); setDone(null); idemKey.current = uuid(); onDone(); };
+  const reset = () => { setAmount(""); setBillNo(""); setName(""); setDone(null); idemKey.current = uuid(); earn.reset(); onDone(); };
   const submit = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!e164) return toast.error("Enter a valid 10-digit mobile number");
     if (!(paise > 0)) return toast.error("Enter the bill amount");
-    earn.mutate({ input: { phone_e164: e164, bill_amount_paise: paise, bill_no: billNo || undefined, name: name || undefined }, idempotencyKey: idemKey.current }, {
-      onSuccess: (r) => {
-        setDone(r);
-        if (r.duplicate) toast.info("Already recorded — no double credit (idempotent retry)");
-        else log({ id: r.ledger.id, kind: "earn", name: r.membership.customer.name ?? formatPhone(r.membership.customer.phone_e164), detail: `Bill ${formatPaise(paise)}`, points: r.ledger.points, at: r.ledger.created_at });
+    if (belowMin || aboveMax || billTooSmall) return;
+    earn.mutate(
+      {
+        input: {
+          phone_e164: e164,
+          bill_amount_paise: paise,
+          bill_no: billNo.trim() || undefined,
+          name: name.trim() || undefined,
+          ...(!userOutletId && selectedOutletId ? { outlet_id: selectedOutletId } : {}),
+        },
+        idempotencyKey: idemKey.current,
       },
-      onError: toastError,
-    });
+      {
+        onSuccess: (r) => {
+          setDone(r);
+          if (r.duplicate) toast.info("Already recorded — no double credit (idempotent retry)");
+          else log({ id: r.ledger.id, kind: "earn", name: r.membership.customer.name ?? formatPhone(r.membership.customer.phone_e164), detail: `Bill ${formatPaise(paise)}`, points: r.ledger.points, at: r.ledger.created_at });
+        },
+        onError: toastError,
+      },
+    );
   };
 
   if (done) return (
@@ -189,22 +232,33 @@ function EarnPanel({ phone, setPhone, e164, member, focus, setFocus, onDone, log
       </>} />
   );
 
+  const showNameField = !!e164 && (!member || isNotImplementedError(lookupError));
+
   return (
     <form onSubmit={submit} className="grid gap-5 md:grid-cols-[1fr_220px]">
       <div className="space-y-4">
         <BigField prefix="₹" value={amount} placeholder="Bill amount" size="xl" inputMode="decimal" active={focus === "amount"} inputRef={amountRef}
           onFocus={() => setFocus("amount")} onChange={(v) => setAmount(cleanAmount(v))}
-          suffix={<div className={cn("min-w-24 border-l px-4 text-right", belowMin && "text-destructive")}><div className="text-3xl font-extrabold tabular-nums text-primary">{belowMin ? 0 : points}</div><div className="text-[11px] text-muted-foreground">points</div></div>} />
+          suffix={<div className={cn("min-w-24 border-l px-4 text-right", (belowMin || aboveMax || billTooSmall) && "text-destructive")}><div className="text-3xl font-extrabold tabular-nums text-primary">{belowMin || aboveMax ? 0 : points}</div><div className="text-[11px] text-muted-foreground">points</div></div>} />
         <div className="flex flex-wrap gap-2">
           {[100, 250, 500, 1000].map((v) => <button type="button" key={v} onClick={() => { setAmount(String(v)); setFocus("amount"); }} className="rounded-full border bg-card px-3 py-1.5 text-sm font-semibold hover:border-primary hover:bg-accent">₹{v}</button>)}
         </div>
         {belowMin && <p className="text-sm font-medium text-destructive">Minimum bill for points is {formatPaise(rule!.min_bill_paise)}</p>}
+        {aboveMax && <p className="text-sm font-medium text-destructive">Bills above {formatPaise(rule!.max_bill_paise)} need owner approval</p>}
+        {billTooSmall && <p className="text-sm font-medium text-destructive">This bill is too small to earn points</p>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Input value={billNo} onChange={(e) => setBillNo(e.target.value)} placeholder="Bill no. (optional)" className="h-12 text-base" />
-          {e164 && !member && <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="New customer's name" className="h-12 text-base" />}
+          <Input value={billNo} maxLength={40} onChange={(e) => setBillNo(e.target.value)} placeholder="Bill no. (optional)" className="h-12 text-base" />
+          {showNameField && <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="New customer's name" className="h-12 text-base" />}
         </div>
-        {rule && <p className="text-xs text-muted-foreground">{rule.points_per_100_rupees} pts per ₹100 · min bill {formatPaise(rule.min_bill_paise)} · duplicate bill numbers are blocked</p>}
-        <Button size="xl" className="w-full" disabled={earn.isPending || !e164 || !(paise > 0) || belowMin}>
+        {!userOutletId && outlets && outlets.length > 0 && (
+          <NativeSelect value={selectedOutletId} onChange={(e) => setSelectedOutletId(e.target.value)} aria-label="Outlet" className="h-11">
+            <option value="">All outlets (no specific branch)</option>
+            {outlets.map((o) => <option key={o.id} value={o.id}>Outlet: {o.name}</option>)}
+          </NativeSelect>
+        )}
+        {rule && <p className="text-xs text-muted-foreground">{rule.points_per_100_rupees} pts per ₹100 · min {formatPaise(rule.min_bill_paise)} · max {formatPaise(rule.max_bill_paise)} · duplicate bills blocked</p>}
+        {earn.isError && <p className="text-sm font-medium text-destructive">{errMsg(earn.error)}</p>}
+        <Button size="xl" className="w-full" disabled={earn.isPending || !e164 || !(paise > 0) || belowMin || aboveMax || billTooSmall}>
           <ReceiptIndianRupee className="!size-5" /> {earn.isPending ? "Adding…" : points ? `Add ${points} points` : "Add points"}
         </Button>
       </div>
@@ -214,7 +268,9 @@ function EarnPanel({ phone, setPhone, e164, member, focus, setFocus, onDone, log
 }
 
 // ------------------------------------------------------------------ REDEEM
-function RedeemPanel({ member, e164, loading, onDone, log }: { member: MemberRow | null; e164: string | null; loading: boolean; onDone: () => void; log: (a: Activity) => void }) {
+function RedeemPanel({ member, e164, loading, error, onDone, log }: {
+  member: MemberRow | null; e164: string | null; loading: boolean; error?: unknown; onDone: () => void; log: (a: Activity) => void;
+}) {
   const { data: rewards } = useRewards();
   const [pending, setPending] = useState<{ otp_id: string; reward: Reward; sent_to: string; dev_code?: string } | null>(null);
   const [code, setCode] = useState(""); const [busy, setBusy] = useState(false);
@@ -224,7 +280,7 @@ function RedeemPanel({ member, e164, loading, onDone, log }: { member: MemberRow
   const start = async (r: Reward) => {
     if (!member) return; setBusy(true);
     try { const res = await redemptionApi.start(member.id, r.id); setPending({ ...res, reward: r }); setCode(""); toast.success("OTP sent to the customer's WhatsApp"); }
-    catch (e) { toastError(e); } finally { setBusy(false); }
+    catch (e) { toast.error(isNotImplementedError(e) ? "Reward redemption (BE-028) is not yet built on the server." : errMsg(e)); } finally { setBusy(false); }
   };
   const verify = async () => {
     if (!pending || code.length !== 6) return; setBusy(true);
@@ -262,6 +318,8 @@ function RedeemPanel({ member, e164, loading, onDone, log }: { member: MemberRow
 
   if (!e164) return <p className="py-10 text-center text-muted-foreground">Enter the customer's mobile number to see their rewards.</p>;
   if (loading) return <div className="h-40 animate-pulse rounded-xl bg-muted" />;
+  if (isNotImplementedError(error)) return <p className="py-10 text-center text-muted-foreground">Customer lookup (BE-025) and redemption (BE-028) are pending on the backend.</p>;
+  if (error) return <p className="py-10 text-center text-destructive">{errMsg(error)}</p>;
   if (!member) return <p className="py-10 text-center text-muted-foreground">Not a member yet — add points first.</p>;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -282,26 +340,33 @@ function RedeemPanel({ member, e164, loading, onDone, log }: { member: MemberRow
 // ------------------------------------------------------------------ ENROL
 function EnrolPanel({ e164, member, onDone, log }: { e164: string | null; member: MemberRow | null; onDone: () => void; log: (a: Activity) => void }) {
   const enrol = useEnrol();
-  const [name, setName] = useState(""); const [bday, setBday] = useState("");
+  const [name, setName] = useState(""); const [bday, setBday] = useState(""); const [formErr, setFormErr] = useState<string | null>(null);
+  const today = new Date().toISOString().slice(0, 10);
   return (
     <form className="mx-auto max-w-lg space-y-4" onSubmit={(e) => {
       e.preventDefault();
-      if (!e164) return toast.error("Enter a valid mobile number above");
-      if (!name.trim()) return toast.error("Enter the customer's name");
-      enrol.mutate({ phone_e164: e164, name, birthday: bday || undefined }, {
+      if (!e164) { setFormErr("Enter a valid mobile number above"); return toast.error("Enter a valid mobile number above"); }
+      const trimmedName = name.trim();
+      if (!trimmedName) { setFormErr("Enter the customer's name"); return toast.error("Enter the customer's name"); }
+      if (bday && (!/^\d{4}-\d{2}-\d{2}$/.test(bday) || bday > today)) {
+        setFormErr("Enter a valid birth date"); return toast.error("Enter a valid birth date");
+      }
+      setFormErr(null);
+      enrol.mutate({ phone_e164: e164, name: trimmedName, birthday: bday || undefined }, {
         onSuccess: (m) => {
           toast.success(`${m.customer.name} enrolled with ${m.points_balance} welcome points`);
           log({ id: m.id, kind: "enrol", name: m.customer.name ?? "New member", detail: "Enrolled", points: m.points_balance, at: new Date().toISOString() });
           setName(""); setBday(""); onDone();
         },
-        onError: toastError,
+        onError: (err) => { setFormErr(errMsg(err)); toastError(err); },
       });
     }}>
       {member && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Already a member: <b>{member.customer.name}</b> · {member.points_balance} pts</p>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1.5 text-sm font-medium">Name<Input value={name} onChange={(e) => setName(e.target.value)} className="h-12 text-base" /></label>
-        <label className="grid gap-1.5 text-sm font-medium">Birthday <span className="sr-only">optional</span><Input type="date" value={bday} onChange={(e) => setBday(e.target.value)} className="h-12" /></label>
+        <label className="grid gap-1.5 text-sm font-medium">Name<Input value={name} onChange={(e) => { setName(e.target.value); if (formErr) setFormErr(null); }} className="h-12 text-base" /></label>
+        <label className="grid gap-1.5 text-sm font-medium">Birthday <span className="sr-only">optional</span><Input type="date" max={today} value={bday} onChange={(e) => { setBday(e.target.value); if (formErr) setFormErr(null); }} className="h-12" /></label>
       </div>
+      {formErr && <p className="text-sm font-medium text-destructive">{formErr}</p>}
       <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
         They'll get points receipts on WhatsApp. For <b className="text-foreground">offers</b>, the customer must opt in themselves — point them to the QR standee.
       </p>
@@ -331,17 +396,19 @@ const TABS: { id: Tab; label: string; icon: typeof Gift; key: string }[] = [
 ];
 
 export default function StaffScreen() {
-  const { user, signOut } = useAuth(); const { data: shop } = useShop(); const { data: outlets } = useOutlets(); const { data: rewards } = useRewards();
+  const { user, signOut } = useAuth(); const { data: shop, error: shopError } = useShop(); const { data: outlets } = useOutlets(); const { data: rewards } = useRewards();
   const outlet = outlets?.find((o) => o.id === user?.outlet_id);
   const [tab, setTab] = useState<Tab>("earn");
   const [phone, setPhone] = useState(""); const [focus, setFocus] = useState<Field>("phone");
   const [activity, setActivity] = useState<Activity[]>([]);
   const phoneRef = useRef<HTMLInputElement>(null);
-  const { e164, member, loading, refetch } = useMemberLookup(phone);
+  const { e164, member, error: lookupError, loading, refetch } = useMemberLookup(phone);
   const now = useClock();
   const desktop = useIsDesktop();
   const shiftBills = activity.filter((a) => a.kind === "earn").length;
   const shiftPoints = activity.filter((a) => a.kind === "earn").reduce((s, a) => s + a.points, 0);
+  const suspended = isSuspendedError(shopError) || shop?.status === "suspended";
+  const noShop = isForbiddenError(shopError);
 
   useEffect(() => { document.title = "Billing · LoyalLoop"; }, []);
   useEffect(() => {
@@ -372,43 +439,56 @@ export default function StaffScreen() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-7xl gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:p-6">
-        <section className="space-y-4">
-          <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
-            <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Customer mobile</label>
-            <BigField prefix="+91" value={phone} placeholder="Customer mobile" inputMode="tel" autoFocus inputRef={phoneRef} active={focus === "phone"}
-              onFocus={() => setFocus("phone")} onChange={(v) => setPhone(cleanPhone(v))}
-              suffix={phone && <button type="button" onClick={clear} className="px-4 text-muted-foreground hover:text-foreground" aria-label="Clear"><X className="size-5" /></button>} />
-            {!desktop && <div className="mt-3"><CustomerCard member={member} e164={e164} loading={loading} rewards={rewards ?? []} onClear={clear} /></div>}
+      {suspended || noShop ? (
+        <main className="mx-auto max-w-md p-6 pt-16 text-center">
+          <div className="rounded-2xl border border-destructive/30 bg-card p-6 shadow-sm">
+            <ShieldAlert className="mx-auto mb-3 size-10 text-destructive" />
+            <h2 className="text-lg font-bold">{suspended ? "Shop suspended" : "Shop access unavailable"}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {shopError ? errMsg(shopError) : "This shop is suspended. Contact support to reactivate."}
+            </p>
+            <Button className="mt-4" variant="outline" onClick={signOut}><LogOut /> Sign out</Button>
           </div>
-
-          <div className="rounded-2xl border bg-card shadow-sm">
-            <div role="tablist" className="grid grid-cols-3 border-b">
-              {TABS.map(({ id, label, icon: Icon, key }) => (
-                <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
-                  className={cn("relative flex items-center justify-center gap-2 py-4 text-sm font-semibold transition sm:text-base", tab === id ? "text-primary" : "text-muted-foreground hover:text-foreground")}>
-                  <Icon className="size-5" /> {label}
-                  <kbd className="hidden rounded border px-1 text-[10px] font-medium text-muted-foreground xl:inline">{key}</kbd>
-                  {tab === id && <span className="absolute inset-x-6 -bottom-px h-0.5 rounded-full bg-primary" />}
-                </button>
-              ))}
+        </main>
+      ) : (
+        <main className="mx-auto grid max-w-7xl gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:p-6">
+          <section className="space-y-4">
+            <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+              <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Customer mobile</label>
+              <BigField prefix="+91" value={phone} placeholder="Customer mobile" inputMode="tel" autoFocus inputRef={phoneRef} active={focus === "phone"}
+                onFocus={() => setFocus("phone")} onChange={(v) => setPhone(cleanPhone(v))}
+                suffix={phone && <button type="button" onClick={clear} className="px-4 text-muted-foreground hover:text-foreground" aria-label="Clear"><X className="size-5" /></button>} />
+              {!desktop && <div className="mt-3"><CustomerCard member={member} e164={e164} loading={loading} error={lookupError} rewards={rewards ?? []} onClear={clear} /></div>}
             </div>
-            <div className="p-4 sm:p-6">
-              {tab === "earn" && <EarnPanel phone={phone} setPhone={setPhone} e164={e164} member={member} focus={focus} setFocus={setFocus} onDone={clear} log={log} />}
-              {tab === "redeem" && <RedeemPanel member={member} e164={e164} loading={loading} onDone={clear} log={log} />}
-              {tab === "enrol" && <EnrolPanel e164={e164} member={member} onDone={clear} log={log} />}
-            </div>
-          </div>
-          <p className="text-center text-xs text-muted-foreground">Tip: try <b>98765 43210</b> (Aarav, existing member) · <Star className="inline size-3" /> F1/F2/F3 switch tabs</p>
-        </section>
 
-        {desktop ? (
-          <aside className="sticky top-20 space-y-4 self-start">
-            <CustomerCard member={member} e164={e164} loading={loading} rewards={rewards ?? []} onClear={clear} />
-            <ActivityList items={activity} />
-          </aside>
-        ) : <ActivityList items={activity} />}
-      </main>
+            <div className="rounded-2xl border bg-card shadow-sm">
+              <div role="tablist" className="grid grid-cols-3 border-b">
+                {TABS.map(({ id, label, icon: Icon, key }) => (
+                  <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+                    className={cn("relative flex items-center justify-center gap-2 py-4 text-sm font-semibold transition sm:text-base", tab === id ? "text-primary" : "text-muted-foreground hover:text-foreground")}>
+                    <Icon className="size-5" /> {label}
+                    <kbd className="hidden rounded border px-1 text-[10px] font-medium text-muted-foreground xl:inline">{key}</kbd>
+                    {tab === id && <span className="absolute inset-x-6 -bottom-px h-0.5 rounded-full bg-primary" />}
+                  </button>
+                ))}
+              </div>
+              <div className="p-4 sm:p-6">
+                {tab === "earn" && <EarnPanel phone={phone} setPhone={setPhone} e164={e164} member={member} lookupError={lookupError} outlets={outlets} userOutletId={user?.outlet_id} focus={focus} setFocus={setFocus} onDone={clear} log={log} />}
+                {tab === "redeem" && <RedeemPanel member={member} e164={e164} loading={loading} error={lookupError} onDone={clear} log={log} />}
+                {tab === "enrol" && <EnrolPanel e164={e164} member={member} onDone={clear} log={log} />}
+              </div>
+            </div>
+            <p className="text-center text-xs text-muted-foreground">Tip: try <b>98765 43210</b> (Aarav, existing member) · <Star className="inline size-3" /> F1/F2/F3 switch tabs</p>
+          </section>
+
+          {desktop ? (
+            <aside className="sticky top-20 space-y-4 self-start">
+              <CustomerCard member={member} e164={e164} loading={loading} error={lookupError} rewards={rewards ?? []} onClear={clear} />
+              <ActivityList items={activity} />
+            </aside>
+          ) : <ActivityList items={activity} />}
+        </main>
+      )}
     </div>
   );
 }
