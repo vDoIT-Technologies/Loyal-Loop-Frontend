@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Link } from "react-router";
 import { Plus, MapPin, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useCreateOutlet, useInviteStaff, useOutlets, useStaff, useToggleStaff } from "@/api/hooks";
@@ -13,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, Field, Skeleton } from "@/components/ui/misc";
-import { toastError } from "@/lib/errors";
+import { applyFieldErrors, toastError } from "@/lib/errors";
 import { Pagination } from "@/components/ui/pagination";
 import { useClientPagination } from "@/hooks/usePagination";
 
@@ -59,7 +60,20 @@ export default function Team() {
       <Dialog open={inv} onOpenChange={setInv}>
         <DialogContent>
           <DialogHeader><DialogTitle>Invite staff</DialogTitle><DialogDescription>We'll email an invite (Nodemailer) with a set-password link.</DialogDescription></DialogHeader>
-          <form className="space-y-3" onSubmit={f.handleSubmit((v) => invite.mutate(v, { onSuccess: (u) => { toast.success(`Invite sent to ${u.invite_sent_to}`, { icon: <Mail className="size-4" /> }); f.reset(); setInv(false); }, onError: toastError }))}>
+          <form className="space-y-3" onSubmit={f.handleSubmit((v) => invite.mutate(v, {
+            onSuccess: (u) => {
+              toast.success(`Invite sent to ${u.invite_sent_to}`, {
+                icon: <Mail className="size-4" />,
+                ...(u.dev_invite_link ? { description: <Link to={u.dev_invite_link} className="underline">Open dev invite link</Link>, duration: 10_000 } : {}),
+              });
+              f.reset();
+              setInv(false);
+            },
+            onError: (err) => {
+              applyFieldErrors(err, f.setError, ["name", "email", "outlet_id"]);
+              toastError(err);
+            },
+          }))}>
             <Field label="Name" error={f.formState.errors.name?.message}><Input {...f.register("name")} /></Field>
             <Field label="Email" error={f.formState.errors.email?.message}><Input type="email" {...f.register("email")} /></Field>
             <Field label="Outlet" error={f.formState.errors.outlet_id?.message}><NativeSelect {...f.register("outlet_id")}><option value="">Select…</option>{outlets.data?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</NativeSelect></Field>
