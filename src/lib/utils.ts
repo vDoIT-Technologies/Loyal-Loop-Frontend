@@ -32,6 +32,10 @@ export function formatDate(iso: string, withTime = false) {
   });
 }
 
+export function istToday(): string {
+  return new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
 export function uuid() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
