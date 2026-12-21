@@ -8,6 +8,7 @@
  */
 import { z } from "zod";
 import { toE164 } from "@/lib/phone";
+import { istToday } from "@/lib/utils";
 import type {
   AuditLogRow, CampaignRow, CustomerRow, InvoiceRow, LoyaltyRuleRow, MembershipRow, MessageLogRow, OutletRow, PaymentOrderRow, PlanRow,
   PlatformPricingRow, PointsLedgerRow, RedemptionRow, RewardRow, SegmentKey, ShopRow, SubscriptionRow, UserRole, UserRow,
@@ -146,7 +147,7 @@ export const enrolMemberSchema = z.object({
     .string()
     .trim()
     .refine(
-      (v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && v <= new Date().toISOString().slice(0, 10)),
+      (v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && v <= istToday()),
       "Enter a valid birth date",
     )
     .optional(),
@@ -154,7 +155,10 @@ export const enrolMemberSchema = z.object({
 export type EnrolMemberForm = z.input<typeof enrolMemberSchema>;
 
 export const adjustPointsSchema = z.object({
-  points: z.coerce.number().int("Points must be a whole number").refine((n) => n !== 0, "Points cannot be zero"),
+  points: z.preprocess(
+    (v) => (v === "" || v === null || v === undefined ? undefined : v),
+    z.coerce.number({ error: "Points are required" }).int("Points must be a whole number").refine((n) => n !== 0, "Points cannot be zero"),
+  ),
   reason: z.string().trim().min(1, "Reason is required"),
 });
 export type AdjustPointsForm = z.input<typeof adjustPointsSchema>;
