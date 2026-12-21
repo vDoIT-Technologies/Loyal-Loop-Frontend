@@ -88,21 +88,46 @@ export interface EarnResult { ledger: PointsLedger; membership: MemberRow; enrol
 const phone = z.string().min(10, "Enter a valid mobile number");
 const rupees = z.string().regex(/^\d+(\.\d{1,2})?$/, "Enter amount like 349 or 349.50");
 
-export const loginSchema = z.object({ email: z.email("Enter a valid email"), password: z.string().min(8, "Min 8 characters") });
-export type LoginInput = z.infer<typeof loginSchema>;
+export const loginSchema = z.object({
+  email: z.string().trim().pipe(z.email("Enter a valid email")),
+  password: z.string().min(8, "Min 8 characters"),
+});
+export type LoginInput = z.input<typeof loginSchema>;
+
+const gstinRegex = /^$|^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 export const signupSchema = z.object({
-  owner_name: z.string().min(2, "Your name"),
-  email: z.email("Enter a valid email"),
+  owner_name: z.string().trim().min(2, "Your name"),
+  email: z.string().trim().pipe(z.email("Enter a valid email")),
   password: z.string().min(8, "Min 8 characters"),
-  shop_name: z.string().min(2, "Shop name"),
+  shop_name: z.string().trim().min(2, "Shop name"),
   category: z.enum(["cafe", "bakery", "salon", "gym", "clothing", "grocery", "other"]),
-  state: z.string().min(2),
-  gst_number: z.string().regex(/^$|^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "Invalid GSTIN").optional(),
-  outlet_name: z.string().min(2, "Outlet name"),
-  outlet_address: z.string().min(4, "Address"),
+  state: z.string().trim().min(2, "State is required"),
+  gst_number: z
+    .string()
+    .trim()
+    .refine((v) => gstinRegex.test(v.toUpperCase()), "Invalid GSTIN")
+    .optional(),
+  outlet_name: z.string().trim().min(2, "Outlet name"),
+  outlet_address: z.string().trim().min(4, "Address"),
 });
-export type SignupInput = z.infer<typeof signupSchema>;
+export type SignupInput = z.input<typeof signupSchema>;
+
+export const acceptInviteSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .refine((v) => v === "" || v.length >= 2, "Min 2 characters")
+      .optional(),
+    password: z.string().min(8, "Min 8 characters"),
+    confirm_password: z.string().min(8, "Min 8 characters"),
+  })
+  .refine((v) => v.password === v.confirm_password, {
+    message: "Passwords do not match",
+    path: ["confirm_password"],
+  });
+export type AcceptInviteForm = z.input<typeof acceptInviteSchema>;
 
 export const earnSchema = z.object({ phone, amount: rupees, bill_no: z.string().max(40).optional(), name: z.string().optional() });
 export type EarnForm = z.infer<typeof earnSchema>;
@@ -138,9 +163,9 @@ export type CampaignForm = z.infer<typeof campaignSchema>;
 
 export const joinSchema = z.object({
   phone,
-  name: z.string().min(1, "Your name"),
+  name: z.string().trim().min(1, "Your name"),
   birthday: z.string().optional(),
-  referral_code: z.string().optional(),
+  referral_code: z.string().trim().max(12, "Max 12 characters").optional(),
   consent: z.literal(true, { error: "Please agree to receive WhatsApp updates" }),
 });
 export type JoinForm = z.input<typeof joinSchema>;
