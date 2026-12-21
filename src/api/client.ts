@@ -112,4 +112,46 @@ export const api = {
   put: <T>(p: string, body?: unknown) => request<T>("PUT", p, { body }),
   patch: <T>(p: string, body?: unknown) => request<T>("PATCH", p, { body }),
   del: <T>(p: string) => request<T>("DELETE", p),
+  blob: async (p: string): Promise<Blob> => {
+    const build = (): RequestInit => {
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      return { method: "GET", headers, credentials: "include" };
+    };
+    let res = await transport(BASE + p, build());
+    if (res.status === 401 && shouldAttemptRefresh(p)) {
+      if (await tryRefresh()) {
+        res = await transport(BASE + p, build());
+      } else {
+        onUnauthorized?.();
+      }
+    }
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, err.code ?? "error", err.message ?? res.statusText, err.details);
+    }
+    return res.blob();
+  },
+  uploadPut: async (uploadUrl: string, file: File): Promise<void> => {
+    const isRelative = uploadUrl.startsWith("/");
+    const run = () => {
+      const headers: Record<string, string> = { "Content-Type": file.type };
+      if (isRelative && accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      return isRelative
+        ? transport(uploadUrl, { method: "PUT", headers, credentials: "include", body: file })
+        : fetch(uploadUrl, { method: "PUT", headers, body: file });
+    };
+    let res = await run();
+    if (res.status === 401 && isRelative && allowRefresh) {
+      if (await tryRefresh()) {
+        res = await run();
+      } else {
+        onUnauthorized?.();
+      }
+    }
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, err.code ?? "upload_failed", err.message ?? res.statusText, err.details);
+    }
+  },
 };
