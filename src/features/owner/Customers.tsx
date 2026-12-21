@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, Field, Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatDate, formatPaise } from "@/lib/utils";
+import { formatDate, formatPaise, istToday } from "@/lib/utils";
 import { formatPhone, maskPhone, toE164 } from "@/lib/phone";
 import { applyFieldErrors, errMsg, isNotImplementedError, toastError } from "@/lib/errors";
 import { Pagination } from "@/components/ui/pagination";
@@ -29,7 +29,7 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const adjust = useAdjust();
   const af = useForm<AdjustPointsForm>({
     resolver: zodResolver(adjustPointsSchema),
-    defaultValues: { points: 0, reason: "" },
+    defaultValues: { points: undefined, reason: "" },
   });
 
   return (
@@ -71,7 +71,7 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
             adjust.mutate(
               { membership_id: m.id, points: parsed.points, reason: parsed.reason.trim() },
               {
-                onSuccess: () => { toast.success("Adjustment recorded in ledger + audit log"); af.reset({ points: 0, reason: "" }); },
+                onSuccess: () => { toast.success("Adjustment recorded in ledger + audit log"); af.reset({ points: undefined, reason: "" }); },
                 onError: (err) => { applyFieldErrors(err, af.setError, ["points", "reason"]); toastError(err); },
               },
             );
@@ -88,7 +88,7 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
 
 function EnrolDialog({ onClose }: { onClose: () => void }) {
   const enrol = useEnrol();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   const f = useForm<EnrolMemberForm>({
     resolver: zodResolver(enrolMemberSchema),
     defaultValues: { phone: "", name: "", birthday: "" },
