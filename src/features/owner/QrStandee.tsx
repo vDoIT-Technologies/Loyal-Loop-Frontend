@@ -36,7 +36,7 @@ export default function QrStandee() {
         download: `qr-standee-${shop?.slug || "shop"}.pdf`,
       });
       a.click();
-      URL.revokeObjectURL(objUrl);
+      setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
     } catch (err) {
       toastError(err);
     } finally {
