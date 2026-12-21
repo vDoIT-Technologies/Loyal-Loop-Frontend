@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { MessageCircle, ArrowLeft } from "lucide-react";
+import { USE_MOCKS } from "@/api/client";
 import { authApi } from "@/api/hooks";
 import { useAuth } from "@/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
@@ -10,13 +11,18 @@ import { cn } from "@/lib/utils";
 import { CustomerShell } from "./CustomerShell";
 
 export default function CustomerLogin() {
-  const nav = useNavigate(); const { signIn } = useAuth();
-  const [phone, setPhone] = useState("98765 43210"); const [otp, setOtp] = useState<{ id: string; dev?: string; to: string } | null>(null);
+  const nav = useNavigate(); const { signIn, user } = useAuth();
+  const [phone, setPhone] = useState(USE_MOCKS ? "98765 43210" : ""); const [otp, setOtp] = useState<{ id: string; dev?: string; to: string } | null>(null);
   const [code, setCode] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (user?.role === "customer") nav("/me", { replace: true });
+  }, [nav, user?.role]);
 
   const request = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    const e164 = toE164(phone); if (!e164) return setErr("Enter a valid mobile number");
+    const target = otp?.to ?? phone;
+    const e164 = toE164(target); if (!e164) return setErr("Enter a valid mobile number");
     setBusy(true); setErr("");
     try { const r = await authApi.otpRequest(e164); setOtp({ id: r.otp_id, dev: r.dev_code, to: e164 }); setCode(""); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
@@ -38,14 +44,14 @@ export default function CustomerLogin() {
           <form className="space-y-3" onSubmit={request}>
             <div className="flex overflow-hidden rounded-xl border-2 border-input focus-within:border-primary">
               <span className="grid place-items-center border-r bg-muted px-4 font-semibold text-muted-foreground">+91</span>
-              <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" className="h-13 w-full bg-card px-4 text-lg font-semibold tracking-wide outline-none" placeholder="Mobile number" aria-label="Mobile number" />
+              <input value={phone} onChange={(e) => { setPhone(e.target.value); if (err) setErr(""); }} inputMode="tel" className="h-13 w-full bg-card px-4 text-lg font-semibold tracking-wide outline-none" placeholder="98765 43210" aria-label="Mobile number" />
             </div>
             <Button size="lg" className="h-12 w-full text-base" disabled={busy}><MessageCircle /> {busy ? "Sending…" : "Send code"}</Button>
           </form>
         ) : (
           <form className="space-y-4" onSubmit={verify}>
             <div className="relative" onClick={() => document.getElementById("cust-otp")?.focus()}>
-              <input id="cust-otp" autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code"
+              <input id="cust-otp" autoFocus value={code} onChange={(e) => { setCode(e.target.value.replace(/\D/g, "").slice(0, 6)); if (err) setErr(""); }} inputMode="numeric" autoComplete="one-time-code"
                 placeholder="••••••" className="absolute inset-0 opacity-0" aria-label="6-digit code" />
               <div className="grid grid-cols-6 gap-2">{Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className={cn("grid aspect-[4/5] place-items-center rounded-xl border-2 bg-card font-mono text-2xl font-bold", i === code.length ? "border-primary ring-4 ring-primary/10" : "border-input")}>{code[i] ?? ""}</div>
@@ -54,7 +60,7 @@ export default function CustomerLogin() {
             {otp.dev && <p className="text-center text-xs text-muted-foreground">Dev: check the Dev inbox · code {otp.dev}</p>}
             <Button size="lg" className="h-12 w-full text-base" disabled={busy || code.length !== 6}>{busy ? "Verifying…" : "Verify"}</Button>
             <div className="flex justify-between text-sm">
-              <button type="button" onClick={() => { setOtp(null); setCode(""); }} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Change number</button>
+              <button type="button" onClick={() => { setOtp(null); setCode(""); setErr(""); }} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Change number</button>
               <button type="button" onClick={() => request()} disabled={busy} className="font-semibold text-primary">Resend code</button>
             </div>
           </form>
