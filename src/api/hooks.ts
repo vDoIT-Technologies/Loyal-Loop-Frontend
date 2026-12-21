@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api, USE_MOCKS } from "./client";
 import type {
   AuditLog, Campaign, CustomerMembershipView, DashboardStats, EarnInput, EarnResult, LoyaltyRule, LoyaltyRuleInput, MemberRow,
-  MessageLog, Outlet, Paginated, Plan, PlanCode, PlatformPricing, PointsLedger, PublicShop, Reward, Segment, SegmentKey, Session, Shop, SignupInput,
+  MessageLog, Outlet, Paginated, Plan, PlanCode, PlatformPricing, PointsLedger, PublicShop, Reward, Role, Segment, SegmentKey, Session, Shop, SignupInput,
   Subscription, SubscriptionView, TemplateStatus, TopupOrder, User, WalletTransaction, WalletView, WhatsAppTemplate, Membership,
 } from "./types";
 
@@ -34,8 +34,11 @@ export const qk = {
 // ---------------- auth
 export const authApi = {
   login: (b: { email: string; password: string }) => api.post<Session>("/auth/login", b),
-  google: () => api.post<Session>("/auth/google"),
+  google: (id_token?: string) => api.post<Session>("/auth/google", id_token ? { id_token } : undefined),
   signup: (b: SignupInput) => api.post<Session>("/auth/signup", b),
+  acceptInvite: (b: { token: string; name?: string; password: string }) =>
+    api.post<{ ok?: boolean; access_token?: string; user?: Session["user"] }>("/auth/accept-invite", b),
+  me: () => api.get<{ sub: string; role: Role; shop_id: string | null; outlet_id?: string | null; customer_id?: string }>("/auth/me"),
   logout: () => api.post("/auth/logout"),
   otpRequest: (phone_e164: string) => api.post<{ otp_id: string; channel: string; dev_code?: string }>("/customer-auth/otp/request", { phone_e164 }),
   otpVerify: (otp_id: string, code: string) => api.post<Session>("/customer-auth/otp/verify", { otp_id, code }),
