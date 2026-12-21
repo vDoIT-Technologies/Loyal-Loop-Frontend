@@ -1,10 +1,13 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, USE_MOCKS } from "./client";
-import type {
-  AuditLog, Campaign, CustomerMembershipView, DashboardStats, EarnInput, EarnResult, LoyaltyRule, LoyaltyRuleInput, MemberRow,
-  MessageLog, Outlet, Paginated, Plan, PlanCode, PlatformPricing, PointsLedger, PublicShop, Reward, Role, Segment, SegmentKey, Session, Shop, SignupInput,
-  Subscription, SubscriptionView, TemplateStatus, TopupOrder, User, WalletTransaction, WalletView, WhatsAppTemplate, Membership,
+import {
+  ApiError,
+  type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
+  type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
+  type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
+  type SegmentKey, type Session, type Shop, type SignupInput, type Subscription, type SubscriptionView,
+  type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WhatsAppTemplate, type Membership,
 } from "./types";
 
 export const qk = {
@@ -51,15 +54,42 @@ function useInvalidate() {
 }
 
 // ---------------- shop setup
+const ALLOWED_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+
 export const useShop = () => useQuery({ queryKey: qk.shop, queryFn: () => api.get<Shop>("/shop") });
 export function useUpdateShop() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: Partial<Shop>) => api.patch<Shop>("/shop", b), onSuccess: () => inv(qk.shop, ["audit"]) });
+  return useMutation({
+    mutationFn: (b: Partial<Shop> & { logo_key?: string | null }) => api.patch<Shop>("/shop", b),
+    onSuccess: () => inv(qk.shop, ["audit"]),
+  });
 }
+export function useUploadLogo() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: async (file: File) => {
+      if (!ALLOWED_LOGO_TYPES.has(file.type)) {
+        throw new ApiError(400, "bad_file_type", "Only PNG, JPEG or WebP images are allowed");
+      }
+      if (file.size < 1 || file.size > MAX_LOGO_BYTES) {
+        throw new ApiError(400, "validation_failed", "Max file size is 2 MB");
+      }
+      const { upload_url, key } = await api.post<{ upload_url: string; key: string; expires_in: number }>(
+        "/uploads/presign",
+        { filename: file.name || "logo.png", content_type: file.type, size: file.size },
+      );
+      await api.uploadPut(upload_url, file);
+      return api.patch<Shop>("/shop", { logo_key: key });
+    },
+    onSuccess: () => inv(qk.shop, ["audit"]),
+  });
+}
+export const downloadQrStandeePdf = () => api.blob("/shop/qr-standee.pdf");
 export const useOutlets = () => useQuery({ queryKey: qk.outlets, queryFn: () => api.get<Outlet[]>("/outlets") });
 export function useCreateOutlet() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { name: string; address: string }) => api.post<Outlet>("/outlets", b), onSuccess: () => inv(qk.outlets) });
+  return useMutation({ mutationFn: (b: { name: string; address: string }) => api.post<Outlet>("/outlets", b), onSuccess: () => inv(qk.outlets, ["audit"]) });
 }
 export const useStaff = () => useQuery({ queryKey: qk.staff, queryFn: () => api.get<User[]>("/staff") });
 export function useInviteStaff() {
@@ -68,7 +98,7 @@ export function useInviteStaff() {
 }
 export function useToggleStaff() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { id: string; active: boolean }) => api.patch<User>(`/staff/${b.id}`, { active: b.active }), onSuccess: () => inv(qk.staff) });
+  return useMutation({ mutationFn: (b: { id: string; active: boolean }) => api.patch<User>(`/staff/${b.id}`, { active: b.active }), onSuccess: () => inv(qk.staff, ["audit"]) });
 }
 export const useRule = () => useQuery({ queryKey: qk.rule, queryFn: () => api.get<LoyaltyRule>("/loyalty-rule") });
 export function useSaveRule() {
@@ -80,7 +110,7 @@ export function useSaveReward() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: ({ id, ...b }: Partial<Reward> & { title: string; points_cost: number }) => (id ? api.patch<Reward>(`/rewards/${id}`, b) : api.post<Reward>("/rewards", b)),
-    onSuccess: () => inv(qk.rewards),
+    onSuccess: () => inv(qk.rewards, ["audit"]),
   });
 }
 
