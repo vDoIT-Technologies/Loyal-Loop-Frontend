@@ -114,6 +114,8 @@ export function acceptInvite(c: Ctx) {
   const u = t().users.find((x) => x.invite_token_hash && x.invite_token_hash === sha256(String(c.body.token ?? ""))) ?? fail(400, "invite_invalid", "Invite link is invalid");
   if (!u!.invite_expires_at || Date.parse(u!.invite_expires_at) < Date.now()) fail(400, "invite_expired", "Invite expired (valid 48 h). Ask the owner to resend.");
   if (String(c.body.password ?? "").length < 8) fail(400, "weak_password", "Min 8 characters");
+  const trimmedName = String(c.body.name ?? "").trim();
+  if (trimmedName) u!.name = trimmedName;
   u!.password_hash = sha256(c.body.password); u!.invite_token_hash = null; u!.invite_expires_at = null; // single use
   return sessionFor(c, u!);
 }
