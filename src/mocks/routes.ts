@@ -40,6 +40,21 @@ r.patch("/shop", [...OWNER], (c) => {
   audit(c, "shop.update", "shop", s.id, before, toShop(s));
   return toShop(s);
 });
+r.post("/uploads/presign", [...OWNER], (c) => {
+  const s = shopOf(c);
+  const extMap: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+  const ext = extMap[String(c.body.content_type ?? "")];
+  if (!ext) fail(400, "bad_file_type", "Only PNG, JPEG or WebP");
+  const size = Number(c.body.size ?? 0);
+  if (!Number.isInteger(size) || size < 1 || size > 2 * 1024 * 1024) fail(400, "validation_failed", "Max file size is 2 MB");
+  const key = `shops/${s.id}/logo-${uuid()}.${ext}`;
+  return { key, upload_url: `/api/v1/uploads/local/${encodeURIComponent(key)}`, expires_in: 300 };
+});
+r.put("/uploads/local/:key", [...OWNER], (c) => {
+  const s = shopOf(c);
+  if (!String(c.params.key ?? "").startsWith(`shops/${s.id}/`)) fail(403, "forbidden", "You don't have access to this");
+  return undefined;
+});
 r.get("/outlets", [...SHOP], (c) => t().outlets.filter((o) => o.shop_id === shopOf(c).id));
 r.post("/outlets", [...OWNER], (c) => {
   const s = shopOf(c); const tb = t();

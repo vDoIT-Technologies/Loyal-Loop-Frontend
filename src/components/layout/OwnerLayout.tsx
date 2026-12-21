@@ -1,13 +1,14 @@
 import { Suspense, useState } from "react";
 import { NavLink, Outlet, Link } from "react-router";
 import {
-  LayoutDashboard, Users, Megaphone, Gift, UserCog, Wallet, CreditCard, ScrollText, QrCode, Settings, ReceiptIndianRupee, LogOut, Menu, X,
+  LayoutDashboard, Users, Megaphone, Gift, UserCog, Wallet, CreditCard, ScrollText, QrCode, Settings, ReceiptIndianRupee, LogOut, Menu, X, ShieldAlert,
 } from "lucide-react";
 import { useAuth } from "@/auth/AuthProvider";
 import { useShop } from "@/api/hooks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Logo } from "./Brand";
+import { errMsg, isForbiddenError, isSuspendedError } from "@/lib/errors";
 import { cn, formatPaise } from "@/lib/utils";
 
 const NAV = [
@@ -25,9 +26,11 @@ const NAV = [
 
 export default function OwnerLayout() {
   const { user, signOut } = useAuth();
-  const { data: shop } = useShop();
+  const { data: shop, error: shopError } = useShop();
   const [open, setOpen] = useState(false);
   const trialDays = shop?.status === "trial" ? Math.max(0, Math.ceil((+new Date(shop.trial_ends_at) - Date.now()) / 86_400_000)) : null;
+  const suspended = isSuspendedError(shopError) || shop?.status === "suspended";
+  const noShop = isForbiddenError(shopError);
 
   const nav = (
     <nav className="flex flex-col gap-0.5">
@@ -65,15 +68,26 @@ export default function OwnerLayout() {
           <div className="font-semibold">{shop?.name ?? "…"}</div>
           {shop && <Badge variant="secondary" className="capitalize">{shop.plan.replace("_", "-")}</Badge>}
           {trialDays !== null && <Badge variant="warning">Trial · {trialDays} days left</Badge>}
-          {shop?.status === "suspended" && <Badge variant="destructive">Suspended</Badge>}
+          {suspended && <Badge variant="destructive">Suspended</Badge>}
           <Link to="/app/wallet" className="ml-auto flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-sm font-semibold">
             <Wallet className="size-3.5 text-primary" /> {shop ? formatPaise(shop.wallet_balance_paise, { decimals: true }) : "—"}
           </Link>
         </header>
         <main className="mx-auto max-w-6xl p-4 pb-24 lg:p-8">
-          <Suspense fallback={<div className="py-20 text-center text-sm text-muted-foreground">Loading…</div>}>
-            <Outlet />
-          </Suspense>
+          {suspended || noShop ? (
+            <div className="mx-auto mt-12 max-w-md rounded-xl border border-destructive/30 bg-card p-6 text-center shadow-sm">
+              <ShieldAlert className="mx-auto mb-3 size-10 text-destructive" />
+              <h2 className="text-lg font-bold">{suspended ? "Shop suspended" : "Shop access unavailable"}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {shopError ? errMsg(shopError) : "This shop is suspended. Contact support to reactivate."}
+              </p>
+              <Button className="mt-4" variant="outline" onClick={signOut}><LogOut /> Sign out</Button>
+            </div>
+          ) : (
+            <Suspense fallback={<div className="py-20 text-center text-sm text-muted-foreground">Loading…</div>}>
+              <Outlet />
+            </Suspense>
+          )}
         </main>
       </div>
     </div>

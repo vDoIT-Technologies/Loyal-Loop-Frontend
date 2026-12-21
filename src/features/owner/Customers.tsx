@@ -1,8 +1,10 @@
 import { useDeferredValue, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { Search, UserPlus, BellOff } from "lucide-react";
 import { toast } from "sonner";
 import { useAdjust, useEnrol, useMember, useMembers, useSegments } from "@/api/hooks";
-import type { LedgerType } from "@/api/types";
+import { adjustPointsSchema, enrolMemberSchema, type AdjustPointsForm, type EnrolMemberForm, type LedgerType } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input, NativeSelect } from "@/components/ui/input";
@@ -11,9 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, Field, Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatDate, formatPaise } from "@/lib/utils";
+import { formatDate, formatPaise, istToday } from "@/lib/utils";
 import { formatPhone, maskPhone, toE164 } from "@/lib/phone";
-import { toastError } from "@/lib/errors";
+import { applyFieldErrors, errMsg, isNotImplementedError, toastError } from "@/lib/errors";
 import { Pagination } from "@/components/ui/pagination";
 import { useClientPagination, usePageState } from "@/hooks/usePagination";
 
@@ -22,14 +24,20 @@ export const LEDGER_BADGE: Record<LedgerType, "success" | "warning" | "destructi
 };
 
 function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
-  const { data: m } = useMember(id);
+  const { data: m, error } = useMember(id);
   const ledger = useClientPagination(m?.ledger);
   const adjust = useAdjust();
-  const [pts, setPts] = useState(""); const [reason, setReason] = useState("");
+  const af = useForm<AdjustPointsForm>({
+    resolver: zodResolver(adjustPointsSchema),
+    defaultValues: { points: undefined, reason: "" },
+  });
+
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-2xl">
-        {!m ? <Skeleton className="h-60" /> : <>
+        {error ? (
+          <p className="py-6 text-center text-sm text-destructive">{errMsg(error)}</p>
+        ) : !m ? <Skeleton className="h-60" /> : <>
           <DialogHeader>
             <DialogTitle>{m.customer.name ?? "Unnamed customer"}</DialogTitle>
             <DialogDescription>{formatPhone(m.customer.phone_e164)} · member since {formatDate(m.created_at)} · referral code <b>{m.referral_code}</b>
@@ -54,15 +62,23 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
             </Table>
             <Pagination className="mx-3 mb-3" page={ledger.page} totalPages={ledger.totalPages} total={ledger.total} onPageChange={ledger.setPage} />
           </div>
-          <form className="flex flex-wrap items-end gap-2 rounded-lg border border-dashed p-3" onSubmit={(e) => {
-            e.preventDefault();
-            const n = parseInt(pts, 10);
-            if (!n || !reason.trim()) return toast.error("Points (±) and a reason are required");
-            adjust.mutate({ membership_id: m.id, points: n, reason }, { onSuccess: () => { toast.success("Adjustment recorded in ledger + audit log"); setPts(""); setReason(""); }, onError: toastError });
-          }}>
-            <div className="w-28"><Field label="Adjust ±pts"><Input value={pts} onChange={(e) => setPts(e.target.value)} placeholder="-20" inputMode="numeric" /></Field></div>
-            <div className="min-w-48 flex-1"><Field label="Reason (audited)"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Wrong bill amount entered" /></Field></div>
-            <Button variant="outline" disabled={adjust.isPending}>Apply</Button>
+          <form className="flex flex-wrap items-start gap-2 rounded-lg border border-dashed p-3" onSubmit={af.handleSubmit((v) => {
+            const parsed = adjustPointsSchema.parse(v);
+            if (m.points_balance + parsed.points < 0) {
+              af.setError("points", { type: "manual", message: "Balance cannot go negative" });
+              return;
+            }
+            adjust.mutate(
+              { membership_id: m.id, points: parsed.points, reason: parsed.reason.trim() },
+              {
+                onSuccess: () => { toast.success("Adjustment recorded in ledger + audit log"); af.reset({ points: undefined, reason: "" }); },
+                onError: (err) => { applyFieldErrors(err, af.setError, ["points", "reason"]); toastError(err); },
+              },
+            );
+          })}>
+            <div className="w-32"><Field label="Adjust ±pts" error={af.formState.errors.points?.message}><Input type="number" step={1} {...af.register("points")} placeholder="-20" inputMode="numeric" /></Field></div>
+            <div className="min-w-48 flex-1"><Field label="Reason (audited)" error={af.formState.errors.reason?.message}><Input {...af.register("reason")} placeholder="Wrong bill amount entered" /></Field></div>
+            <Button variant="outline" className="mt-6" disabled={adjust.isPending}>Apply</Button>
           </form>
         </>}
       </DialogContent>
@@ -72,20 +88,36 @@ function MemberDialog({ id, onClose }: { id: string; onClose: () => void }) {
 
 function EnrolDialog({ onClose }: { onClose: () => void }) {
   const enrol = useEnrol();
-  const [phone, setPhone] = useState(""); const [name, setName] = useState("");
+  const today = istToday();
+  const f = useForm<EnrolMemberForm>({
+    resolver: zodResolver(enrolMemberSchema),
+    defaultValues: { phone: "", name: "", birthday: "" },
+  });
+  const e = f.formState.errors;
+
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => { if (!o) { f.reset(); onClose(); } }}>
       <DialogContent>
         <DialogHeader><DialogTitle>Enrol customer</DialogTitle><DialogDescription>They'll get a WhatsApp welcome message with their bonus.</DialogDescription></DialogHeader>
-        <Field label="Mobile number"><Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" inputMode="tel" /></Field>
-        <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">Enrolling here does not opt them in to WhatsApp offers. Offers need the customer's own consent — ask them to scan your QR standee.</p>
-        <DialogFooter>
-          <Button disabled={enrol.isPending} onClick={() => {
-            const e164 = toE164(phone); if (!e164) return toast.error("Enter a valid Indian mobile number");
-            enrol.mutate({ phone_e164: e164, name }, { onSuccess: () => { toast.success("Customer enrolled"); onClose(); }, onError: toastError });
-          }}>Enrol</Button>
-        </DialogFooter>
+        <form className="space-y-3" onSubmit={f.handleSubmit((v) => {
+          const e164 = toE164(v.phone);
+          if (!e164) { f.setError("phone", { type: "manual", message: "Enter a valid mobile number" }); return; }
+          enrol.mutate(
+            { phone_e164: e164, name: v.name.trim(), birthday: v.birthday?.trim() || undefined },
+            {
+              onSuccess: () => { toast.success("Customer enrolled"); f.reset(); onClose(); },
+              onError: (err) => { applyFieldErrors(err, f.setError, ["name", "birthday"]); toastError(err); },
+            },
+          );
+        })}>
+          <Field label="Mobile number" error={e.phone?.message}><Input {...f.register("phone")} placeholder="98765 43210" inputMode="tel" /></Field>
+          <Field label="Name" error={e.name?.message}><Input {...f.register("name")} /></Field>
+          <Field label="Birthday (optional)" error={e.birthday?.message}><Input type="date" max={today} {...f.register("birthday")} /></Field>
+          <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">Enrolling here does not opt them in to WhatsApp offers. Offers need the customer's own consent — ask them to scan your QR standee.</p>
+          <DialogFooter>
+            <Button disabled={enrol.isPending}>{enrol.isPending ? "Enrolling…" : "Enrol"}</Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
@@ -95,7 +127,7 @@ export default function Customers() {
   const [q, setQ] = useState(""); const [seg, setSeg] = useState("");
   const dq = useDeferredValue(q);
   const [page, setPage] = usePageState([dq, seg]); // new search / segment → back to page 1
-  const { data: res, isLoading, isPlaceholderData } = useMembers(dq, seg, page);
+  const { data: res, isLoading, isPlaceholderData, error } = useMembers(dq, seg, page);
   const data = res?.items;
   const segs = useSegments();
   const [open, setOpen] = useState<string | null>(null); const [enrol, setEnrol] = useState(false);
@@ -112,7 +144,11 @@ export default function Customers() {
               {segs.data?.map((s) => <option key={s.key} value={s.key}>{s.label} ({s.count})</option>)}
             </NativeSelect>
           </div>
-          {isLoading ? <Skeleton className="h-80" /> : !data?.length ? <EmptyState title="No customers match" hint="Try another search, or add points on the billing screen to auto-enrol a customer." /> : (
+          {isLoading ? <Skeleton className="h-80" /> : isNotImplementedError(error) ? (
+            <EmptyState title="Customer directory coming soon" hint="Customer list & search (BE-025) is pending on the backend — you can still enrol customers above." />
+          ) : error ? (
+            <EmptyState title="Could not load customers" hint={errMsg(error)} />
+          ) : !data?.length ? <EmptyState title="No customers match" hint="Try another search, or add points on the billing screen to auto-enrol a customer." /> : (
             <Table>
               <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead className="text-right">Points</TableHead><TableHead className="text-right">Visits</TableHead><TableHead className="text-right">Spent</TableHead><TableHead>Last visit</TableHead><TableHead>WhatsApp</TableHead></TableRow></TableHeader>
               <TableBody>{data.map((m) => (

@@ -1,13 +1,17 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, USE_MOCKS } from "./client";
-import type {
-  AuditLog, Campaign, CustomerMembershipView, DashboardStats, EarnInput, EarnResult, LoyaltyRule, LoyaltyRuleInput, MemberRow,
-  MessageLog, Outlet, Paginated, Plan, PlanCode, PlatformPricing, PointsLedger, PublicShop, Reward, Segment, SegmentKey, Session, Shop, SignupInput,
-  Subscription, SubscriptionView, TemplateStatus, TopupOrder, User, WalletTransaction, WalletView, WhatsAppTemplate, Membership,
+import {
+  ApiError,
+  type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
+  type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
+  type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
+  type SegmentKey, type Session, type Shop, type SignupInput, type Subscription, type SubscriptionView,
+  type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WhatsAppTemplate, type Membership,
 } from "./types";
 
 export const qk = {
+  health: ["health"] as const,
   shop: ["shop"] as const,
   outlets: ["outlets"] as const,
   staff: ["staff"] as const,
@@ -31,11 +35,17 @@ export const qk = {
   adminPricing: ["admin-pricing"] as const,
 };
 
+export const useHealth = () =>
+  useQuery({ queryKey: qk.health, queryFn: () => api.get<{ ok: boolean; database: string; redis?: string }>("/health"), retry: false });
+
 // ---------------- auth
 export const authApi = {
   login: (b: { email: string; password: string }) => api.post<Session>("/auth/login", b),
-  google: () => api.post<Session>("/auth/google"),
+  google: (id_token?: string) => api.post<Session>("/auth/google", id_token ? { id_token } : undefined),
   signup: (b: SignupInput) => api.post<Session>("/auth/signup", b),
+  acceptInvite: (b: { token: string; name?: string; password: string }) =>
+    api.post<{ ok?: boolean; access_token?: string; user?: Session["user"] }>("/auth/accept-invite", b),
+  me: () => api.get<{ sub: string; role: Role; shop_id: string | null; outlet_id?: string | null; customer_id?: string }>("/auth/me"),
   logout: () => api.post("/auth/logout"),
   otpRequest: (phone_e164: string) => api.post<{ otp_id: string; channel: string; dev_code?: string }>("/customer-auth/otp/request", { phone_e164 }),
   otpVerify: (otp_id: string, code: string) => api.post<Session>("/customer-auth/otp/verify", { otp_id, code }),
@@ -48,15 +58,42 @@ function useInvalidate() {
 }
 
 // ---------------- shop setup
+const ALLOWED_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+
 export const useShop = () => useQuery({ queryKey: qk.shop, queryFn: () => api.get<Shop>("/shop") });
 export function useUpdateShop() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: Partial<Shop>) => api.patch<Shop>("/shop", b), onSuccess: () => inv(qk.shop, ["audit"]) });
+  return useMutation({
+    mutationFn: (b: Partial<Shop> & { logo_key?: string | null }) => api.patch<Shop>("/shop", b),
+    onSuccess: () => inv(qk.shop, ["audit"]),
+  });
 }
+export function useUploadLogo() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: async (file: File) => {
+      if (!ALLOWED_LOGO_TYPES.has(file.type)) {
+        throw new ApiError(400, "bad_file_type", "Only PNG, JPEG or WebP images are allowed");
+      }
+      if (file.size < 1 || file.size > MAX_LOGO_BYTES) {
+        throw new ApiError(400, "validation_failed", "Max file size is 2 MB");
+      }
+      const { upload_url, key } = await api.post<{ upload_url: string; key: string; expires_in: number }>(
+        "/uploads/presign",
+        { filename: file.name || "logo.png", content_type: file.type, size: file.size },
+      );
+      await api.uploadPut(upload_url, file);
+      return api.patch<Shop>("/shop", { logo_key: key });
+    },
+    onSuccess: () => inv(qk.shop, ["audit"]),
+  });
+}
+export const downloadQrStandeePdf = () => api.blob("/shop/qr-standee.pdf");
 export const useOutlets = () => useQuery({ queryKey: qk.outlets, queryFn: () => api.get<Outlet[]>("/outlets") });
 export function useCreateOutlet() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { name: string; address: string }) => api.post<Outlet>("/outlets", b), onSuccess: () => inv(qk.outlets) });
+  return useMutation({ mutationFn: (b: { name: string; address: string }) => api.post<Outlet>("/outlets", b), onSuccess: () => inv(qk.outlets, ["audit"]) });
 }
 export const useStaff = () => useQuery({ queryKey: qk.staff, queryFn: () => api.get<User[]>("/staff") });
 export function useInviteStaff() {
@@ -65,7 +102,7 @@ export function useInviteStaff() {
 }
 export function useToggleStaff() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { id: string; active: boolean }) => api.patch<User>(`/staff/${b.id}`, { active: b.active }), onSuccess: () => inv(qk.staff) });
+  return useMutation({ mutationFn: (b: { id: string; active: boolean }) => api.patch<User>(`/staff/${b.id}`, { active: b.active }), onSuccess: () => inv(qk.staff, ["audit"]) });
 }
 export const useRule = () => useQuery({ queryKey: qk.rule, queryFn: () => api.get<LoyaltyRule>("/loyalty-rule") });
 export function useSaveRule() {
@@ -77,7 +114,7 @@ export function useSaveReward() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: ({ id, ...b }: Partial<Reward> & { title: string; points_cost: number }) => (id ? api.patch<Reward>(`/rewards/${id}`, b) : api.post<Reward>("/rewards", b)),
-    onSuccess: () => inv(qk.rewards),
+    onSuccess: () => inv(qk.rewards, ["audit"]),
   });
 }
 
@@ -94,22 +131,25 @@ export const useMember = (id: string) =>
 export const lookupMember = (phone: string) => api.get<MemberRow | null>("/members/lookup", { phone });
 export function useEnrol() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { phone_e164: string; name: string; birthday?: string }) => api.post<MemberRow>("/members", b), onSuccess: () => inv(["members"], qk.dashboard) });
+  return useMutation({
+    mutationFn: (b: { phone_e164: string; name: string; birthday?: string }) => api.post<MemberRow>("/members", b),
+    onSuccess: () => inv(["members"], ["lookup"], qk.dashboard),
+  });
 }
 /** Every earn carries an idempotency key: a retry (flaky wifi at the counter) never double-credits. */
 export function useEarn() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: ({ input, idempotencyKey }: { input: EarnInput; idempotencyKey: string }) => api.post<EarnResult>("/points/earn", input, { idempotencyKey }),
-    retry: 2,
-    onSuccess: () => inv(["members"], qk.dashboard, qk.wallet),
+    retry: (n, e) => !(e instanceof ApiError && (e.status < 500 || e.status === 501)) && n < 2,
+    onSuccess: () => inv(["members"], ["lookup"], qk.dashboard, qk.wallet, ["audit"]),
   });
 }
 export function useAdjust() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: (b: { membership_id: string; points: number; reason: string }) => api.post<PointsLedger>("/points/adjust", b),
-    onSuccess: (_d, v) => inv(qk.member(v.membership_id), ["members"], ["audit"]),
+    onSuccess: (_d, v) => inv(qk.member(v.membership_id), ["members"], ["lookup"], ["audit"]),
   });
 }
 export const redemptionApi = {
