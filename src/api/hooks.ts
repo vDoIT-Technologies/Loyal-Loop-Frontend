@@ -11,6 +11,7 @@ import {
 } from "./types";
 
 export const qk = {
+  health: ["health"] as const,
   shop: ["shop"] as const,
   outlets: ["outlets"] as const,
   staff: ["staff"] as const,
@@ -33,6 +34,9 @@ export const qk = {
   adminShops: (page = 1) => ["admin-shops", page] as const,
   adminPricing: ["admin-pricing"] as const,
 };
+
+export const useHealth = () =>
+  useQuery({ queryKey: qk.health, queryFn: () => api.get<{ ok: boolean; database: string; redis?: string }>("/health"), retry: false });
 
 // ---------------- auth
 export const authApi = {
@@ -127,22 +131,25 @@ export const useMember = (id: string) =>
 export const lookupMember = (phone: string) => api.get<MemberRow | null>("/members/lookup", { phone });
 export function useEnrol() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { phone_e164: string; name: string; birthday?: string }) => api.post<MemberRow>("/members", b), onSuccess: () => inv(["members"], qk.dashboard) });
+  return useMutation({
+    mutationFn: (b: { phone_e164: string; name: string; birthday?: string }) => api.post<MemberRow>("/members", b),
+    onSuccess: () => inv(["members"], ["lookup"], qk.dashboard),
+  });
 }
 /** Every earn carries an idempotency key: a retry (flaky wifi at the counter) never double-credits. */
 export function useEarn() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: ({ input, idempotencyKey }: { input: EarnInput; idempotencyKey: string }) => api.post<EarnResult>("/points/earn", input, { idempotencyKey }),
-    retry: 2,
-    onSuccess: () => inv(["members"], qk.dashboard, qk.wallet),
+    retry: (n, e) => !(e instanceof ApiError && (e.status < 500 || e.status === 501)) && n < 2,
+    onSuccess: () => inv(["members"], ["lookup"], qk.dashboard, qk.wallet, ["audit"]),
   });
 }
 export function useAdjust() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: (b: { membership_id: string; points: number; reason: string }) => api.post<PointsLedger>("/points/adjust", b),
-    onSuccess: (_d, v) => inv(qk.member(v.membership_id), ["members"], ["audit"]),
+    onSuccess: (_d, v) => inv(qk.member(v.membership_id), ["members"], ["lookup"], ["audit"]),
   });
 }
 export const redemptionApi = {
