@@ -13,6 +13,7 @@ const Home = lazy(() => import("./features/Home"));
 const Workflow = lazy(() => import("./features/Workflow"));
 const Login = lazy(() => import("./features/auth/Login"));
 const Signup = lazy(() => import("./features/auth/Signup"));
+const AcceptInvite = lazy(() => import("./features/auth/AcceptInvite"));
 const OwnerLayout = lazy(() => import("./components/layout/OwnerLayout"));
 const Dashboard = lazy(() => import("./features/owner/Dashboard"));
 const Customers = lazy(() => import("./features/owner/Customers"));
@@ -56,6 +57,7 @@ const routes = [
       { path: "/workflow", element: <Workflow /> },
       { path: "/login", element: <Login /> },
       { path: "/signup", element: <Signup /> },
+      { path: "/accept-invite", element: <AcceptInvite /> },
       {
         path: "/app",
         element: guard(["owner"], <OwnerLayout />),
