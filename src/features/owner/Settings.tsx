@@ -1,37 +1,155 @@
 import { useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Sparkles, Upload, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { useShop, useUpdateShop } from "@/api/hooks";
+import { useShop, useUpdateShop, useUploadLogo } from "@/api/hooks";
+import { shopSettingsSchema, type ShopSettingsForm } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, NativeSelect } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Field } from "@/components/ui/misc";
-import { toastError } from "@/lib/errors";
+import { Field, Skeleton } from "@/components/ui/misc";
+import { applyFieldErrors, errMsg, toastError } from "@/lib/errors";
+
+const CATEGORIES = ["cafe", "bakery", "salon", "gym", "clothing", "grocery", "other"] as const;
+const STATES = ["Karnataka", "Maharashtra", "Tamil Nadu", "Delhi", "Telangana", "Gujarat", "Kerala", "West Bengal", "Uttar Pradesh", "Rajasthan", "Punjab", "Other"] as const;
 
 export default function Settings() {
-  const { data: shop } = useShop(); const upd = useUpdateShop();
-  const [name, setName] = useState(""); const [gst, setGst] = useState("");
-  useEffect(() => { if (shop) { setName(shop.name); setGst(shop.gst_number ?? ""); } }, [shop]);
+  const { data: shop } = useShop();
+  const upd = useUpdateShop();
+  const uploadLogo = useUploadLogo();
+  const [logoErr, setLogoErr] = useState<string | null>(null);
+
+  const f = useForm<ShopSettingsForm>({
+    resolver: zodResolver(shopSettingsSchema),
+    defaultValues: { name: "", category: "cafe", state: "Karnataka", gst_number: "" },
+  });
+  const e = f.formState.errors;
+
+  useEffect(() => {
+    if (shop) {
+      f.reset({
+        name: shop.name,
+        category: shop.category,
+        state: shop.state,
+        gst_number: shop.gst_number ?? "",
+      });
+    }
+  }, [shop, f]);
+
+  const onSaveDetails = (v: ShopSettingsForm) => {
+    upd.mutate(
+      {
+        name: v.name.trim(),
+        category: v.category,
+        state: v.state.trim(),
+        gst_number: v.gst_number?.trim().toUpperCase() || null,
+      },
+      {
+        onSuccess: () => toast.success("Saved"),
+        onError: (err) => {
+          applyFieldErrors(err, f.setError, ["name", "category", "state", "gst_number"]);
+          toastError(err);
+        },
+      },
+    );
+  };
+
+  const onFileChange = (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!file) return;
+    setLogoErr(null);
+    uploadLogo.mutate(file, {
+      onSuccess: () => toast.success("Logo updated"),
+      onError: (err) => {
+        const msg = errMsg(err);
+        setLogoErr(msg);
+        toast.error(msg);
+      },
+    });
+  };
+
   return (
     <>
       <PageHeader title="Settings" />
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Business details</CardTitle></CardHeader>
-          <CardContent className="space-y-3">
-            <Field label="Shop name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-            <Field label="GSTIN"><Input value={gst} onChange={(e) => setGst(e.target.value.toUpperCase())} /></Field>
-            <Field label="Logo" hint="Uploaded to a private S3 bucket via presigned URL"><Input type="file" accept="image/*" onChange={() => toast.info("In production this uploads to S3 with a presigned PUT URL")} /></Field>
-            <Button disabled={upd.isPending} onClick={() => upd.mutate({ name, gst_number: gst || null }, { onSuccess: () => toast.success("Saved"), onError: toastError })}>Save</Button>
+          <CardContent className="space-y-4">
+            {!shop ? (
+              <Skeleton className="h-64" />
+            ) : (
+              <>
+                <form className="space-y-3" onSubmit={f.handleSubmit(onSaveDetails)}>
+                  <Field label="Shop name" error={e.name?.message}>
+                    <Input {...f.register("name")} />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Type of shop" error={e.category?.message}>
+                      <NativeSelect {...f.register("category")}>
+                        {CATEGORIES.map((c) => <option key={c} value={c} className="capitalize">{c}</option>)}
+                      </NativeSelect>
+                    </Field>
+                    <Field label="State" error={e.state?.message}>
+                      <NativeSelect {...f.register("state")}>
+                        {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+                        {!STATES.includes(shop.state as (typeof STATES)[number]) && <option value={shop.state}>{shop.state}</option>}
+                      </NativeSelect>
+                    </Field>
+                  </div>
+                  <Field label="GSTIN" error={e.gst_number?.message}>
+                    <Input {...f.register("gst_number")} placeholder="29ABCDE1234F1Z5" className="uppercase" />
+                  </Field>
+                  <Button disabled={upd.isPending}>{upd.isPending ? "Saving…" : "Save"}</Button>
+                </form>
+
+                <div className="border-t pt-4">
+                  <Field label="Logo" hint="PNG, JPEG or WebP · max 2 MB" error={logoErr ?? undefined}>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {shop.logo_url && (
+                        <img src={shop.logo_url} alt={`${shop.name} logo`} className="size-12 rounded-lg border object-cover" />
+                      )}
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent">
+                        <Upload className="size-4" />
+                        {uploadLogo.isPending ? "Uploading…" : shop.logo_url ? "Replace logo" : "Upload logo"}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          disabled={uploadLogo.isPending}
+                          className="sr-only"
+                          onChange={onFileChange}
+                        />
+                      </label>
+                      {shop.logo_url && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={upd.isPending}
+                          onClick={() => upd.mutate({ logo_key: null }, { onSuccess: () => toast.success("Logo removed"), onError: toastError })}
+                        >
+                          <Trash2 className="size-4" /> Remove
+                        </Button>
+                      )}
+                    </div>
+                  </Field>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2"><Sparkles className="size-4 text-[var(--gold)]" /> AI campaign writer</CardTitle><CardDescription>Optional. Drafts offer text for a segment; you always edit and approve. Everything works with this off.</CardDescription></CardHeader>
           <CardContent className="flex items-center justify-between">
             <span className="text-sm">{shop?.ai_enabled ? "Enabled" : "Disabled"} · monthly cap per shop</span>
-            <Switch checked={!!shop?.ai_enabled} onCheckedChange={(v) => upd.mutate({ ai_enabled: v }, { onSuccess: () => toast.success(v ? "AI writer on" : "AI writer off"), onError: toastError })} />
+            <Switch
+              checked={!!shop?.ai_enabled}
+              disabled={!shop || upd.isPending}
+              onCheckedChange={(v) => upd.mutate({ ai_enabled: v }, { onSuccess: () => toast.success(v ? "AI writer on" : "AI writer off"), onError: toastError })}
+            />
           </CardContent>
         </Card>
       </div>
