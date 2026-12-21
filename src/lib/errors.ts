@@ -39,4 +39,13 @@ export function applyFieldErrors<T extends FieldValues>(
   return applied;
 }
 
+export const isSuspendedError = (e: unknown): e is ApiError =>
+  e instanceof ApiError && (e.status === 423 || e.code === "suspended");
+
+export const isNotImplementedError = (e: unknown): e is ApiError =>
+  e instanceof ApiError && (e.status === 501 || e.code === "not_implemented");
+
+export const isForbiddenError = (e: unknown): e is ApiError =>
+  e instanceof ApiError && (e.status === 403 || e.code === "forbidden" || e.code === "no_shop");
+
 export const toastError = (e: unknown) => toast.error(errMsg(e));
