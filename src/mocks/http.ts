@@ -35,8 +35,10 @@ export async function mockFetch(input: string | URL | Request, init: RequestInit
   }
 
   let body: unknown = {};
-  const text = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
-  if (text) { try { body = JSON.parse(text); } catch { return json(400, { code: "bad_json", message: "Body must be JSON" }, headers); } }
+  if (!(req.method === "PUT" && path.startsWith("/uploads/local/"))) {
+    const text = req.method === "GET" || req.method === "HEAD" ? "" : await req.text();
+    if (text) { try { body = JSON.parse(text); } catch { return json(400, { code: "bad_json", message: "Body must be JSON" }, headers); } }
+  }
 
   const ctx: Ctx = { claims, body: body ?? {}, params: found.params, query: url.searchParams, headers: req.headers, ip: "127.0.0.1", request_id };
   getDb();
