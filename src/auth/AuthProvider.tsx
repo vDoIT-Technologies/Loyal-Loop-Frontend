@@ -1,8 +1,7 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { setAccessToken } from "@/api/client";
-import { authApi } from "@/api/hooks";
+import { api, getAccessToken, setAccessToken, setAuthLifecycleHooks, USE_MOCKS } from "@/api/client";
 import type { Role, Session } from "@/api/types";
 
 type User = Session["user"];
@@ -12,12 +11,28 @@ const Ctx = createContext<AuthCtx | null>(null);
 const USER_KEY = "ll.user";
 
 function load(): User | null {
-  try { const v = sessionStorage.getItem(USER_KEY); return v ? JSON.parse(v) : null; } catch { return null; }
+  try {
+    if (!getAccessToken()) {
+      sessionStorage.removeItem(USER_KEY);
+      return null;
+    }
+    const v = sessionStorage.getItem(USER_KEY);
+    return v ? JSON.parse(v) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(load);
   const qc = useQueryClient();
+
+  const clearLocalSession = useCallback(() => {
+    setAccessToken(null);
+    try { sessionStorage.removeItem(USER_KEY); } catch { /* blocked */ }
+    qc.clear();
+    setUser(null);
+  }, [qc]);
 
   const signIn = useCallback((s: Session) => {
     setAccessToken(s.access_token);
@@ -27,12 +42,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [qc]);
 
   const signOut = useCallback(() => {
-    authApi.logout().catch(() => {});
-    setAccessToken(null);
-    try { sessionStorage.removeItem(USER_KEY); } catch { /* blocked */ }
-    qc.clear();
-    setUser(null);
-  }, [qc]);
+    api.post("/auth/logout").catch(() => {});
+    clearLocalSession();
+  }, [clearLocalSession]);
+
+  useEffect(() => {
+    setAuthLifecycleHooks({
+      allowRefresh: user?.role !== "customer",
+      onUnauthorized: clearLocalSession,
+    });
+    return () => setAuthLifecycleHooks({ onUnauthorized: null, allowRefresh: true });
+  }, [clearLocalSession, user?.role]);
+
+  // Verify persisted real-API sessions on boot; refreshes via cookie if access token expired.
+  useEffect(() => {
+    if (USE_MOCKS || !user || !getAccessToken()) return;
+    let active = true;
+    api.get<{ sub: string; role: Role }>("/auth/me")
+      .then((claims) => {
+        if (!active) return;
+        if (claims.sub !== user.id || claims.role !== user.role) clearLocalSession();
+      })
+      .catch(() => { /* 401/refresh failure already triggers clearLocalSession via onUnauthorized */ });
+    return () => { active = false; };
+  }, [clearLocalSession, user]);
 
   const value = useMemo(() => ({ user, signIn, signOut }), [user, signIn, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
