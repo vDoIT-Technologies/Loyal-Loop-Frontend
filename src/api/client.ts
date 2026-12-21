@@ -48,8 +48,36 @@ const NO_REFRESH_PREFIXES = [
   "/customer-auth/",
   "/public/",
 ];
-const shouldAttemptRefresh = (path: string) =>
-  allowRefresh && !NO_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix));
+const isProtectedPath = (path: string) =>
+  !NO_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix));
+const shouldAttemptRefresh = (path: string) => allowRefresh && isProtectedPath(path);
+
+export function resolveUploadTarget(uploadUrl: string, apiBase = BASE): { url: string; isApiUpload: boolean } {
+  const apiOrigin = /^https?:\/\//i.test(apiBase) ? new URL(apiBase).origin : null;
+  if (uploadUrl.startsWith("/")) {
+    return { url: apiOrigin ? `${apiOrigin}${uploadUrl}` : uploadUrl, isApiUpload: true };
+  }
+  const isApiUpload = apiOrigin !== null && uploadUrl.startsWith(`${apiOrigin}/`);
+  return { url: uploadUrl, isApiUpload };
+}
+
+async function sendWithRetry(
+  path: string,
+  run: () => Promise<Response>,
+  { refreshOn401 = shouldAttemptRefresh(path), notifyOn401 = isProtectedPath(path) } = {},
+): Promise<Response> {
+  let res = await run();
+  if (res.status === 401) {
+    if (refreshOn401 && (await tryRefresh())) {
+      res = await run();
+    }
+    if (res.status === 401 && notifyOn401) {
+      setAccessToken(null);
+      onUnauthorized?.();
+    }
+  }
+  return res;
+}
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface RequestOpts {
@@ -71,17 +99,7 @@ export async function request<T>(method: Method, path: string, opts: RequestOpts
     return { method, headers, credentials: "include", body: opts.body === undefined ? undefined : JSON.stringify(opts.body) };
   };
 
-  let res = await transport(BASE + path + (qs === "?" ? "" : qs), build());
-  if (res.status === 401 && shouldAttemptRefresh(path)) {
-    if (await tryRefresh()) {
-      res = await transport(BASE + path + (qs === "?" ? "" : qs), build());
-    } else {
-      onUnauthorized?.();
-    }
-  } else if (res.status === 401 && !NO_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix))) {
-    setAccessToken(null);
-    onUnauthorized?.();
-  }
+  const res = await sendWithRetry(path, () => transport(BASE + path + (qs === "?" ? "" : qs), build()));
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new ApiError(res.status, err.code ?? "error", err.message ?? res.statusText, err.details);
@@ -118,14 +136,7 @@ export const api = {
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
       return { method: "GET", headers, credentials: "include" };
     };
-    let res = await transport(BASE + p, build());
-    if (res.status === 401 && shouldAttemptRefresh(p)) {
-      if (await tryRefresh()) {
-        res = await transport(BASE + p, build());
-      } else {
-        onUnauthorized?.();
-      }
-    }
+    const res = await sendWithRetry(p, () => transport(BASE + p, build()));
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new ApiError(res.status, err.code ?? "error", err.message ?? res.statusText, err.details);
@@ -133,22 +144,21 @@ export const api = {
     return res.blob();
   },
   uploadPut: async (uploadUrl: string, file: File): Promise<void> => {
-    const isRelative = uploadUrl.startsWith("/");
+    const { url, isApiUpload } = resolveUploadTarget(uploadUrl);
+    if (!isApiUpload) {
+      const res = await fetch(url, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new ApiError(res.status, err.code ?? "upload_failed", err.message ?? res.statusText, err.details);
+      }
+      return;
+    }
     const run = () => {
       const headers: Record<string, string> = { "Content-Type": file.type };
-      if (isRelative && accessToken) headers.Authorization = `Bearer ${accessToken}`;
-      return isRelative
-        ? transport(uploadUrl, { method: "PUT", headers, credentials: "include", body: file })
-        : fetch(uploadUrl, { method: "PUT", headers, body: file });
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      return transport(url, { method: "PUT", headers, credentials: "include", body: file });
     };
-    let res = await run();
-    if (res.status === 401 && isRelative && allowRefresh) {
-      if (await tryRefresh()) {
-        res = await run();
-      } else {
-        onUnauthorized?.();
-      }
-    }
+    const res = await sendWithRetry("/uploads/local", run, { refreshOn401: allowRefresh, notifyOn401: true });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new ApiError(res.status, err.code ?? "upload_failed", err.message ?? res.statusText, err.details);
