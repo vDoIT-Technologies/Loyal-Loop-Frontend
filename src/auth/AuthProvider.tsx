@@ -54,18 +54,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setAuthLifecycleHooks({ onUnauthorized: null, allowRefresh: true });
   }, [clearLocalSession, user?.role]);
 
-  // Verify persisted real-API sessions on boot; refreshes via cookie if access token expired.
+  // Verify persisted real-API sessions once on mount; avoid firing /auth/me right after login/signup.
   useEffect(() => {
-    if (USE_MOCKS || !user || !getAccessToken()) return;
+    if (USE_MOCKS) return;
+    const initialUser = load();
+    if (!initialUser || !getAccessToken()) return;
     let active = true;
     api.get<{ sub: string; role: Role }>("/auth/me")
       .then((claims) => {
         if (!active) return;
-        if (claims.sub !== user.id || claims.role !== user.role) clearLocalSession();
+        if (claims.sub !== initialUser.id || claims.role !== initialUser.role) clearLocalSession();
       })
       .catch(() => { /* 401/refresh failure already triggers clearLocalSession via onUnauthorized */ });
     return () => { active = false; };
-  }, [clearLocalSession, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const value = useMemo(() => ({ user, signIn, signOut }), [user, signIn, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
