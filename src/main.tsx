@@ -12,7 +12,7 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 15_000,
       refetchOnWindowFocus: false,
-      retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
+      retry: (n, e) => !(e instanceof ApiError && (e.status < 500 || e.status === 501)) && n < 2,
     },
   },
 });
