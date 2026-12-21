@@ -142,16 +142,18 @@ export default function Login() {
             <p className="text-center text-sm text-muted-foreground">New shop? <Link to="/signup" className="font-semibold text-primary">Start free trial</Link> · Customer? <Link to="/me/login" className="font-semibold text-primary">Check points</Link></p>
           </CardContent>
         </Card>
-        <Card className="border-dashed bg-transparent shadow-none">
-          <CardContent className="space-y-2 pt-5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Demo accounts</p>
-            <div className="grid grid-cols-2 gap-2">
-              {Object.entries(DEMO).map(([k, d]) => (
-                <Button key={k} type="button" size="sm" variant="secondary" className="h-auto justify-start py-2 text-left whitespace-normal" onClick={() => login.mutate(d)}>{d.label}</Button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+        {USE_MOCKS && (
+          <Card className="border-dashed bg-transparent shadow-none">
+            <CardContent className="space-y-2 pt-5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Demo accounts</p>
+              <div className="grid grid-cols-2 gap-2">
+                {Object.entries(DEMO).map(([k, d]) => (
+                  <Button key={k} type="button" size="sm" variant="secondary" className="h-auto justify-start py-2 text-left whitespace-normal" onClick={() => login.mutate(d)}>{d.label}</Button>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   );
