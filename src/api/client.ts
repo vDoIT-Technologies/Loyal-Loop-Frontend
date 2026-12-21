@@ -11,7 +11,8 @@
 import { ApiError } from "./types";
 
 const BASE = import.meta.env.VITE_API_URL ?? "/api/v1";
-export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS !== "false" || import.meta.env.MODE === "preview";
+export const USE_MOCKS =
+  import.meta.env.MODE === "test" || import.meta.env.MODE === "preview" || import.meta.env.VITE_USE_MOCKS !== "false";
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 let mockFetchPromise: Promise<FetchLike> | null = null;
@@ -29,6 +30,26 @@ export function setAccessToken(t: string | null) {
   try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
 }
 export const getAccessToken = () => accessToken;
+
+let onUnauthorized: (() => void) | null = null;
+let allowRefresh = true;
+export function setAuthLifecycleHooks(hooks: { onUnauthorized?: (() => void) | null; allowRefresh?: boolean }) {
+  if ("onUnauthorized" in hooks) onUnauthorized = hooks.onUnauthorized ?? null;
+  if (typeof hooks.allowRefresh === "boolean") allowRefresh = hooks.allowRefresh;
+}
+
+const NO_REFRESH_PREFIXES = [
+  "/auth/login",
+  "/auth/signup",
+  "/auth/google",
+  "/auth/refresh",
+  "/auth/logout",
+  "/auth/accept-invite",
+  "/customer-auth/",
+  "/public/",
+];
+const shouldAttemptRefresh = (path: string) =>
+  allowRefresh && !NO_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix));
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface RequestOpts {
@@ -51,8 +72,15 @@ export async function request<T>(method: Method, path: string, opts: RequestOpts
   };
 
   let res = await transport(BASE + path + (qs === "?" ? "" : qs), build());
-  if (res.status === 401 && !path.startsWith("/auth/") && !path.startsWith("/customer-auth/") && (await tryRefresh())) {
-    res = await transport(BASE + path + (qs === "?" ? "" : qs), build());
+  if (res.status === 401 && shouldAttemptRefresh(path)) {
+    if (await tryRefresh()) {
+      res = await transport(BASE + path + (qs === "?" ? "" : qs), build());
+    } else {
+      onUnauthorized?.();
+    }
+  } else if (res.status === 401 && !NO_REFRESH_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    setAccessToken(null);
+    onUnauthorized?.();
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
