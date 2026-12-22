@@ -140,17 +140,36 @@ export const earnSchema = z.object({
 export type EarnForm = z.input<typeof earnSchema>;
 export interface EarnInput { phone_e164: string; bill_amount_paise: number; bill_no?: string; name?: string; outlet_id?: string | null }
 
+const optionalBirthday = z
+  .string()
+  .trim()
+  .refine(
+    (v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && v <= istToday()),
+    "Enter a valid birth date",
+  )
+  .optional();
+
+export const otpCodeSchema = z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code");
+
+export const customerOtpRequestSchema = z.object({
+  phone,
+});
+export type CustomerOtpRequestForm = z.input<typeof customerOtpRequestSchema>;
+
+export const customerOtpVerifySchema = z.object({
+  otp_id: z.string().trim().min(1, "OTP session missing — request a new code"),
+  code: otpCodeSchema,
+});
+export type CustomerOtpVerifyForm = z.input<typeof customerOtpVerifySchema>;
+
+export const updateConsentSchema = z.object({
+  whatsapp_opt_in: z.boolean(),
+});
+
 export const enrolMemberSchema = z.object({
   phone,
   name: z.string().trim().min(1, "Name is required"),
-  birthday: z
-    .string()
-    .trim()
-    .refine(
-      (v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && v <= istToday()),
-      "Enter a valid birth date",
-    )
-    .optional(),
+  birthday: optionalBirthday,
 });
 export type EnrolMemberForm = z.input<typeof enrolMemberSchema>;
 
@@ -231,7 +250,7 @@ export type CampaignForm = z.infer<typeof campaignSchema>;
 export const joinSchema = z.object({
   phone,
   name: z.string().trim().min(1, "Your name"),
-  birthday: z.string().optional(),
+  birthday: optionalBirthday,
   referral_code: z.string().trim().max(12, "Max 12 characters").optional(),
   consent: z.literal(true, { error: "Please agree to receive WhatsApp updates" }),
 });
