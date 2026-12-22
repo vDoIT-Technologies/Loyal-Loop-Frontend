@@ -244,7 +244,7 @@ function EarnPanel({ phone, setPhone, e164, member, lookupError, outlets, userOu
           {[100, 250, 500, 1000].map((v) => <button type="button" key={v} onClick={() => { setAmount(String(v)); setFocus("amount"); }} className="rounded-full border bg-card px-3 py-1.5 text-sm font-semibold hover:border-primary hover:bg-accent">₹{v}</button>)}
         </div>
         {belowMin && <p className="text-sm font-medium text-destructive">Minimum bill for points is {formatPaise(rule!.min_bill_paise)}</p>}
-        {aboveMax && <p className="text-sm font-medium text-destructive">Bills above {formatPaise(rule!.max_bill_paise)} need owner approval</p>}
+        {aboveMax && <p className="text-sm font-medium text-destructive">Max bill for points is {formatPaise(rule!.max_bill_paise)}</p>}
         {billTooSmall && <p className="text-sm font-medium text-destructive">This bill is too small to earn points</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Input value={billNo} maxLength={40} onChange={(e) => setBillNo(e.target.value)} placeholder="Bill no. (optional)" className="h-12 text-base" />
