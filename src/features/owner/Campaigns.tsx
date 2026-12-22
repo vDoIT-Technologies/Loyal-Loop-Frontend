@@ -18,20 +18,34 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { EmptyState, Field, Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn, formatDate, formatPaise } from "@/lib/utils";
-import { errMsg, toastError } from "@/lib/errors";
+import { errMsg, isNotImplementedError, toastError } from "@/lib/errors";
 
 const STATUS: Record<CampaignStatus, "success" | "warning" | "destructive" | "secondary" | "outline"> = { draft: "outline", scheduled: "secondary", sending: "warning", sent: "success", failed: "destructive", blocked: "destructive" };
 
 function NewCampaign({ onClose }: { onClose: () => void }) {
   const segs = useSegments(); const tpls = useTemplates(); const shop = useShop(); const create = useCreateCampaign();
-  const f = useForm<CampaignForm>({ resolver: zodResolver(campaignSchema), defaultValues: { name: "", segment_key: "not_visited_30d", template_id: "tpl_winback", offer: "", schedule: "now" } });
+  const f = useForm<CampaignForm>({ resolver: zodResolver(campaignSchema), defaultValues: { name: "", segment_key: "not_visited_30d", template_id: "", offer: "", schedule: "now" } });
   const [segment, templateId, offer, schedule] = useWatch({ control: f.control, name: ["segment_key", "template_id", "offer", "schedule"] });
   const est = useQuery({ queryKey: ["estimate", segment], queryFn: () => estimateCampaign(segment as SegmentKey) });
   const [ai, setAi] = useState<{ loading: boolean; items: string[] }>({ loading: false, items: [] });
-  const marketing = tpls.data?.filter((t) => t.category === "marketing") ?? [];
+  const marketing = useMemo(() => tpls.data?.filter((t) => t.category === "marketing") ?? [], [tpls.data]);
   const tpl = marketing.find((t) => t.id === templateId);
-  const preview = useMemo(() => tpl?.body.replace("{{name}}", "Priya").replace("{{shop}}", shop.data?.name ?? "").replace("{{offer}}", offer || "…your offer…") ?? "", [tpl, offer, shop.data]);
+  const preview = useMemo(
+    () =>
+      (tpl?.body ?? "")
+        .replaceAll("{{name}}", "Priya")
+        .replaceAll("{{shop}}", shop.data?.name ?? "")
+        .replaceAll("{{offer}}", offer || "…your offer…"),
+    [tpl, offer, shop.data],
+  );
   const short = est.data ? est.data.estimated_cost_paise > est.data.wallet_balance_paise : false;
+
+  useEffect(() => {
+    if (marketing.length > 0 && !marketing.some((t) => t.id === templateId)) {
+      const firstApproved = marketing.find((t) => t.status === "approved") ?? marketing[0];
+      if (firstApproved) f.setValue("template_id", firstApproved.id, { shouldValidate: true });
+    }
+  }, [marketing, templateId, f]);
 
   useEffect(() => { const s = segs.data?.find((x) => x.key === segment); if (s && !f.getValues("name")) f.setValue("name", s.label); }, [segment, segs.data, f]);
 
@@ -42,6 +56,11 @@ function NewCampaign({ onClose }: { onClose: () => void }) {
   };
 
   const submit = f.handleSubmit((v) => {
+    const selected = marketing.find((t) => t.id === v.template_id);
+    if (!selected || selected.status !== "approved") {
+      f.setError("template_id", { type: "manual", message: "Pick an approved marketing template" });
+      return;
+    }
     create.mutate(
       { name: v.name, segment_key: v.segment_key, template_id: v.template_id, offer: v.offer, scheduled_at: v.schedule === "later" && v.scheduled_at ? new Date(v.scheduled_at).toISOString() : undefined },
       {
@@ -74,10 +93,20 @@ function NewCampaign({ onClose }: { onClose: () => void }) {
                 )) ?? <Skeleton className="h-40 sm:col-span-2" />}
               </div>
             </div>
-            <Field label="2. WhatsApp template (Meta-approved)">
-              <NativeSelect {...f.register("template_id")}>
-                {marketing.map((t) => <option key={t.id} value={t.id} disabled={t.status !== "approved"}>{t.name}{t.status !== "approved" ? " — pending approval" : ""}</option>)}
-              </NativeSelect>
+            <Field label="2. WhatsApp template (Meta-approved)" error={f.formState.errors.template_id?.message}>
+              {tpls.isLoading ? (
+                <Skeleton className="h-9" />
+              ) : tpls.isError ? (
+                <p className="text-xs text-destructive">{errMsg(tpls.error)}</p>
+              ) : (
+                <NativeSelect {...f.register("template_id")}>
+                  {marketing.map((t) => (
+                    <option key={t.id} value={t.id} disabled={t.status !== "approved"}>
+                      {t.name}{t.status !== "approved" ? ` — ${t.status}` : ""}
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
             </Field>
             <div className="grid gap-1.5">
               <div className="flex items-center justify-between">
@@ -131,7 +160,7 @@ function NewCampaign({ onClose }: { onClose: () => void }) {
 
 export default function Campaigns() {
   const [page, setPage] = usePageState();
-  const { data: res, isLoading, isPlaceholderData } = useCampaigns(page); const shop = useShop(); const retry = useRetryCampaign();
+  const { data: res, isLoading, isError, error, isPlaceholderData } = useCampaigns(page); const tpls = useTemplates(); const shop = useShop(); const retry = useRetryCampaign();
   const data = res?.items;
   const [open, setOpen] = useState(false);
   const basic = shop.data?.plan === "basic";
@@ -141,7 +170,13 @@ export default function Campaigns() {
         actions={<Button onClick={() => setOpen(true)} disabled={basic}><Plus /> New campaign</Button>} />
       {basic && <Card className="mb-4 border-amber-300 bg-amber-50"><CardContent className="pt-5 text-sm">Campaigns are on <b>Growth</b> and <b>Multi-outlet</b>. <Link to="/app/subscription" className="font-semibold text-primary">Upgrade →</Link></CardContent></Card>}
       <Card><CardContent className="pt-5">
-        {isLoading ? <Skeleton className="h-40" /> : !data?.length ? <EmptyState icon={<Megaphone />} title="No campaigns yet" hint="Start with 'Not visited in 30 days' — it's the quickest win." /> : (
+        {isLoading ? <Skeleton className="h-40" /> : isError ? (
+          isNotImplementedError(error) ? (
+            <EmptyState icon={<Megaphone />} title="Campaigns API not enabled yet" hint="Campaign sending & segments (BE-041–BE-043) are pending on the backend. Approved WhatsApp templates loaded below are live." />
+          ) : (
+            <p className="text-sm text-destructive">{errMsg(error)}</p>
+          )
+        ) : !data?.length ? <EmptyState icon={<Megaphone />} title="No campaigns yet" hint="Start with 'Not visited in 30 days' — it's the quickest win." /> : (
           <Table>
             <TableHeader><TableRow><TableHead>Campaign</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Recipients</TableHead><TableHead className="text-right">Read</TableHead><TableHead className="text-right">Came back</TableHead><TableHead className="text-right">Cost</TableHead><TableHead /></TableRow></TableHeader>
             <TableBody>{data.map((c) => (
@@ -159,6 +194,38 @@ export default function Campaigns() {
         )}
         {res && <Pagination className="mt-2" page={res.page} totalPages={res.total_pages} total={res.total} limit={res.limit} onPageChange={setPage} loading={isPlaceholderData} />}
       </CardContent></Card>
+
+      <Card className="mt-6">
+        <CardContent className="pt-5">
+          <div className="mb-3">
+            <h2 className="font-semibold">WhatsApp templates</h2>
+            <p className="text-xs text-muted-foreground">Live Meta-approved and pending platform templates available for transactional receipts and campaigns</p>
+          </div>
+          {tpls.isLoading ? (
+            <Skeleton className="h-32" />
+          ) : tpls.isError ? (
+            <p className="text-sm text-destructive">{errMsg(tpls.error)}</p>
+          ) : !tpls.data?.length ? (
+            <p className="text-sm text-muted-foreground">No templates configured.</p>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {tpls.data.map((t) => (
+                <div key={t.id} className="space-y-2 rounded-lg border p-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-xs font-semibold">{t.name}</span>
+                    <Badge variant={t.category === "marketing" ? "outline" : "secondary"}>{t.category}</Badge>
+                    <Badge variant="outline" className="uppercase">{t.language}</Badge>
+                    <Badge variant={t.status === "approved" ? "success" : t.status === "pending" ? "warning" : "destructive"} className="ml-auto capitalize">
+                      {t.status}
+                    </Badge>
+                  </div>
+                  <p className="rounded bg-muted/60 p-2 text-xs text-muted-foreground">{t.body}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
       {open && <NewCampaign onClose={() => setOpen(false)} />}
     </>
   );
