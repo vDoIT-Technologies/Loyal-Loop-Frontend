@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { MessageCircle, ArrowLeft } from "lucide-react";
 import { USE_MOCKS } from "@/api/client";
 import { authApi } from "@/api/hooks";
+import { customerOtpRequestSchema, customerOtpVerifySchema } from "@/api/types";
 import { useAuth } from "@/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import { toE164, formatPhone } from "@/lib/phone";
@@ -21,15 +22,22 @@ export default function CustomerLogin() {
 
   const request = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (busy) return;
     const target = otp?.to ?? phone;
-    const e164 = toE164(target); if (!e164) return setErr("Enter a valid mobile number");
+    const check = customerOtpRequestSchema.safeParse({ phone: target });
+    if (!check.success) return setErr(check.error.issues[0]?.message ?? "Enter a valid mobile number");
+    const e164 = toE164(check.data.phone);
+    if (!e164) return setErr("Enter a valid mobile number");
     setBusy(true); setErr("");
     try { const r = await authApi.otpRequest(e164); setOtp({ id: r.otp_id, dev: r.dev_code, to: e164 }); setCode(""); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
   const verify = async (e?: React.FormEvent) => {
-    e?.preventDefault(); if (code.length !== 6) return;
+    e?.preventDefault();
+    if (busy || !otp) return;
+    const check = customerOtpVerifySchema.safeParse({ otp_id: otp.id, code });
+    if (!check.success) return setErr(check.error.issues[0]?.message ?? "Enter the 6-digit code");
     setBusy(true); setErr("");
-    try { const s = await authApi.otpVerify(otp!.id, code); signIn(s); nav("/me", { replace: true }); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+    try { const s = await authApi.otpVerify(check.data.otp_id, check.data.code); signIn(s); nav("/me", { replace: true }); } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
 
   return (

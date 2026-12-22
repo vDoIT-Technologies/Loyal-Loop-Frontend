@@ -17,13 +17,14 @@ import { cn, formatDate, formatPaise } from "@/lib/utils";
 import { formatPhone } from "@/lib/phone";
 import { LEDGER_BADGE } from "@/features/owner/Customers";
 import { joinUrl } from "@/features/owner/QrStandee";
-import { toastError } from "@/lib/errors";
+import { errMsg, toastError } from "@/lib/errors";
 import { Pagination } from "@/components/ui/pagination";
 import { useClientPagination } from "@/hooks/usePagination";
 
 export default function MyPoints() {
-  const { user, signOut } = useAuth(); const { data, isLoading } = useMyMemberships(); const opt = useSetOptIn();
+  const { user, signOut } = useAuth(); const { data, isLoading, isError, error, refetch } = useMyMemberships(); const opt = useSetOptIn();
   const [idx, setIdx] = useState(0);
+  const firstName = user?.name?.trim().split(/\s+/)[0];
   const v = data?.[idx];
   const hist = useClientPagination(v?.ledger);
   useEffect(() => { hist.setPage(1); }, [idx]); // eslint-disable-line react-hooks/exhaustive-deps -- new shop → first page
@@ -50,13 +51,23 @@ export default function MyPoints() {
       <main className="mx-auto max-w-md space-y-4 p-4 lg:max-w-6xl lg:space-y-6 lg:p-8">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-sm text-muted-foreground lg:text-base">Hi {user?.name?.split(" ")[0]} 👋</p>
+            <p className="text-sm text-muted-foreground lg:text-base">Hi {firstName || "there"} 👋</p>
             <h1 className="hidden text-3xl font-extrabold tracking-tight lg:block">Your rewards</h1>
           </div>
           {data && data.length > 1 && <p className="hidden text-sm text-muted-foreground lg:block"><b className="text-foreground">{totalPts}</b> points across {data.length} shops</p>}
         </div>
 
-        {isLoading ? <Skeleton className="h-60" /> : !data?.length ? <EmptyState title="No memberships yet" hint="Scan a shop's QR code to join." /> : <>
+        {isLoading ? (
+          <Skeleton className="h-60" />
+        ) : isError ? (
+          <EmptyState
+            title="Couldn't load your rewards"
+            hint={errMsg(error)}
+            action={<Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button>}
+          />
+        ) : !data?.length ? (
+          <EmptyState title="No memberships yet" hint="Scan a shop's QR code to join." />
+        ) : <>
           {data.length > 1 && (
             <div className="flex gap-2 overflow-x-auto pb-1">
               {data.map((d, i) => (
@@ -94,7 +105,7 @@ export default function MyPoints() {
                 <section className="order-5 flex items-center gap-3 rounded-2xl bg-card p-5 shadow-sm lg:order-none">
                   <BellRing className="size-5 text-primary" />
                   <div className="flex-1 text-sm"><div className="font-semibold">WhatsApp messages</div><div className="text-xs text-muted-foreground">Points receipts and offers from this shop</div></div>
-                  <Switch checked={optedIn} onCheckedChange={(c) => opt.mutate({ id: v.membership.id, whatsapp_opt_in: c }, { onSuccess: () => toast.success(c ? "Subscribed to messages" : "You won't get messages from this shop"), onError: toastError })} />
+                  <Switch checked={optedIn} disabled={opt.isPending} onCheckedChange={(c) => opt.mutate({ id: v.membership.id, whatsapp_opt_in: c }, { onSuccess: () => toast.success(c ? "Subscribed to messages" : "You won't get messages from this shop"), onError: toastError })} />
                 </section>
               </div>
 

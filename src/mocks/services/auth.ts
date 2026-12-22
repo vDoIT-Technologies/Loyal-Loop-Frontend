@@ -116,8 +116,8 @@ export function acceptInvite(c: Ctx) {
   if (String(c.body.password ?? "").length < 8) fail(400, "weak_password", "Min 8 characters");
   const trimmedName = String(c.body.name ?? "").trim();
   if (trimmedName) u!.name = trimmedName;
-  u!.password_hash = sha256(c.body.password); u!.invite_token_hash = null; u!.invite_expires_at = null; // single use
-  return sessionFor(c, u!);
+  u!.password_hash = sha256(c.body.password); u!.active = true; u!.invite_token_hash = null; u!.invite_expires_at = null; // single use
+  return { ok: true };
 }
 
 // ── customers: WhatsApp OTP login (no refresh tokens — customers aren't users) ──

@@ -98,6 +98,39 @@ describe("AcceptInvite flow", () => {
     expect(spy).toHaveBeenCalledWith("/auth/accept-invite", { token: "tok123", password: "secret1234" });
   });
 
+  it("mock accept-invite returns { ok: true }, sends user to /login, and allows login", async () => {
+    const owner = await api.post<{ access_token: string }>("/auth/login", { email: "owner@demo.in", password: "demo1234" });
+    setAccessToken(owner.access_token);
+    const outlets = await api.get<{ id: string }[]>("/outlets");
+    const invited = await api.post<{ dev_invite_link?: string }>("/staff", {
+      name: "New Cashier",
+      email: "cashier.mock@demo.in",
+      outlet_id: outlets[0].id,
+    });
+    setAccessToken(null);
+
+    const token = new URLSearchParams(invited.dev_invite_link!.split("?")[1]).get("token")!;
+    renderWithProviders(
+      `/accept-invite?token=${token}`,
+      <Routes>
+        <Route path="/accept-invite" element={<AcceptInvite />} />
+        <Route path="/login" element={<div>Login Page</div>} />
+      </Routes>,
+    );
+
+    const pwInputs = document.querySelectorAll('input[type="password"]');
+    fireEvent.change(pwInputs[0], { target: { value: "freshpass123" } });
+    fireEvent.change(pwInputs[1], { target: { value: "freshpass123" } });
+    fireEvent.click(screen.getByRole("button", { name: /activate account/i }));
+
+    await waitFor(() => expect(screen.getByText("Login Page")).toBeInTheDocument());
+    const loggedIn = await api.post<{ access_token: string; user: { email: string } }>("/auth/login", {
+      email: "cashier.mock@demo.in",
+      password: "freshpass123",
+    });
+    expect(loggedIn.user.email).toBe("cashier.mock@demo.in");
+  });
+
   it("shows invite_expired guidance when backend rejects expired token", async () => {
     vi.spyOn(api, "post").mockRejectedValueOnce(new ApiError(400, "invite_expired", "Invite link has expired"));
     renderWithProviders(
