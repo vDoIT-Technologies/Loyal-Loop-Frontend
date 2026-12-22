@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api, USE_MOCKS } from "./client";
 import {
   ApiError,
+  updateTemplateStatusSchema,
   type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
   type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
   type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
@@ -142,7 +143,7 @@ export function useEarn() {
   return useMutation({
     mutationFn: ({ input, idempotencyKey }: { input: EarnInput; idempotencyKey: string }) => api.post<EarnResult>("/points/earn", input, { idempotencyKey }),
     retry: (n, e) => !(e instanceof ApiError && (e.status < 500 || e.status === 501)) && n < 2,
-    onSuccess: () => inv(["members"], ["lookup"], qk.dashboard, qk.wallet, ["audit"]),
+    onSuccess: () => inv(["members"], ["lookup"], qk.dashboard, qk.wallet, ["messages"], ["audit"]),
   });
 }
 export function useAdjust() {
@@ -168,12 +169,12 @@ export function useCreateCampaign() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: (b: { name: string; segment_key: SegmentKey; template_id: string; offer: string; scheduled_at?: string }) => api.post<Campaign>("/campaigns", b),
-    onSuccess: () => inv(["campaigns"], qk.wallet, qk.segments, qk.dashboard),
+    onSuccess: () => inv(["campaigns"], qk.wallet, qk.segments, qk.dashboard, ["messages"]),
   });
 }
 export function useRetryCampaign() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`), onSuccess: () => inv(["campaigns"], qk.wallet) });
+  return useMutation({ mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`), onSuccess: () => inv(["campaigns"], qk.wallet, ["messages"]) });
 }
 export const aiWrite = (segment_key: SegmentKey, goal: string) => api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", { segment_key, goal });
 
@@ -260,7 +261,13 @@ export function useSaveAdminPricing() {
 }
 export function useSetTemplateStatus() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { id: string; status: TemplateStatus }) => api.patch(`/admin/templates/${b.id}`, { status: b.status }), onSuccess: () => inv(qk.templates) });
+  return useMutation({
+    mutationFn: (b: { id: string; status: TemplateStatus }) => {
+      const payload = updateTemplateStatusSchema.parse({ status: b.status });
+      return api.patch<WhatsAppTemplate>(`/admin/templates/${b.id}`, payload);
+    },
+    onSuccess: () => inv(qk.templates, ["audit"]),
+  });
 }
 
 // ---------------- dev tools (ConsoleProvider inbox etc.)
