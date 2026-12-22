@@ -113,7 +113,7 @@ describe("StaffScreen billing validations & 501 lookup handling", () => {
     const amountInput = screen.getByPlaceholderText("Bill amount");
     fireEvent.change(amountInput, { target: { value: "25000" } });
 
-    await waitFor(() => expect(screen.getByText(/Bills above ₹20,000 need owner approval/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Max bill for points is ₹20,000/i)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /add/i })).toBeDisabled();
     expect(screen.getByLabelText("Outlet")).toBeInTheDocument();
   });
