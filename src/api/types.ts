@@ -212,6 +212,12 @@ export const staffSchema = z.object({
 });
 export type StaffForm = z.input<typeof staffSchema>;
 
+export const templateStatusSchema = z.enum(["approved", "pending", "rejected"]);
+export const updateTemplateStatusSchema = z.object({
+  status: templateStatusSchema,
+});
+export type UpdateTemplateStatusForm = z.input<typeof updateTemplateStatusSchema>;
+
 export const campaignSchema = z.object({
   name: z.string().min(2),
   segment_key: z.enum(["all", "not_visited_30d", "birthday_this_week", "top_customers", "new_this_month", "points_expiring"]),
