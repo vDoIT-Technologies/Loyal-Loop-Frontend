@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api, USE_MOCKS } from "./client";
 import {
   ApiError,
+  updateConsentSchema,
   updateTemplateStatusSchema,
   type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
   type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
@@ -233,7 +234,8 @@ export const useMessages = (page = 1) =>
 export const exportMembersCsv = () => api.get<string>("/reports/members.csv");
 
 // ---------------- customer
-export const usePublicShop = (slug: string) => useQuery({ queryKey: ["public-shop", slug], queryFn: () => api.get<PublicShop>(`/public/shops/${slug}`), retry: false });
+export const usePublicShop = (slug: string) =>
+  useQuery({ queryKey: ["public-shop", slug], queryFn: () => api.get<PublicShop>(`/public/shops/${slug}`), enabled: Boolean(slug.trim()), retry: false });
 export const joinOtp = (slug: string, phone_e164: string) =>
   api.post<{ otp_id: string; channel: string; dev_code?: string }>(`/public/shops/${slug}/join/otp`, { phone_e164 });
 export const joinShop = (slug: string, b: { phone_e164: string; name: string; birthday?: string; referral_code?: string; consent: true; otp_id: string; code: string }) =>
@@ -241,7 +243,11 @@ export const joinShop = (slug: string, b: { phone_e164: string; name: string; bi
 export const useMyMemberships = (enabled = true) => useQuery({ queryKey: qk.me, queryFn: () => api.get<CustomerMembershipView[]>("/me/memberships"), enabled });
 export function useSetOptIn() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { id: string; whatsapp_opt_in: boolean }) => api.patch<Membership>(`/me/memberships/${b.id}`, b), onSuccess: () => inv(qk.me) });
+  return useMutation({
+    mutationFn: (b: { id: string; whatsapp_opt_in: boolean }) =>
+      api.patch<Membership>(`/me/memberships/${b.id}`, updateConsentSchema.parse({ whatsapp_opt_in: b.whatsapp_opt_in })),
+    onSuccess: () => inv(qk.me),
+  });
 }
 
 // ---------------- admin
