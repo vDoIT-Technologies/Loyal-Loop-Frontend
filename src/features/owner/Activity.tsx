@@ -124,7 +124,7 @@ export default function Activity() {
                 <EmptyState
                   icon={<MessageSquare />}
                   title="No messages sent yet"
-                  hint="WhatsApp receipts, OTP logins, welcome messages, and campaign deliveries for your shop appear here."
+                  hint="WhatsApp welcome messages, receipts, and campaign deliveries for your shop appear here."
                 />
               ) : (
                 <Table>
