@@ -164,15 +164,17 @@ export default function Campaigns() {
   const data = res?.items;
   const [open, setOpen] = useState(false);
   const basic = shop.data?.plan === "basic";
+  const campaignsUnavailable = isError && isNotImplementedError(error);
+  const marketingTemplates = useMemo(() => tpls.data?.filter((t) => t.category === "marketing") ?? [], [tpls.data]);
   return (
     <>
       <PageHeader title="Campaigns" description="Targeted WhatsApp offers to ready-made groups"
-        actions={<Button onClick={() => setOpen(true)} disabled={basic}><Plus /> New campaign</Button>} />
+        actions={<Button onClick={() => setOpen(true)} disabled={basic || campaignsUnavailable}><Plus /> New campaign</Button>} />
       {basic && <Card className="mb-4 border-amber-300 bg-amber-50"><CardContent className="pt-5 text-sm">Campaigns are on <b>Growth</b> and <b>Multi-outlet</b>. <Link to="/app/subscription" className="font-semibold text-primary">Upgrade →</Link></CardContent></Card>}
       <Card><CardContent className="pt-5">
         {isLoading ? <Skeleton className="h-40" /> : isError ? (
           isNotImplementedError(error) ? (
-            <EmptyState icon={<Megaphone />} title="Campaigns API not enabled yet" hint="Campaign sending & segments (BE-041–BE-043) are pending on the backend. Approved WhatsApp templates loaded below are live." />
+            <EmptyState icon={<Megaphone />} title="Campaigns API not enabled yet" hint="Campaign sending & segments (BE-041–BE-043) are pending on the backend. Marketing WhatsApp templates loaded below are live." />
           ) : (
             <p className="text-sm text-destructive">{errMsg(error)}</p>
           )
@@ -198,18 +200,18 @@ export default function Campaigns() {
       <Card className="mt-6">
         <CardContent className="pt-5">
           <div className="mb-3">
-            <h2 className="font-semibold">WhatsApp templates</h2>
-            <p className="text-xs text-muted-foreground">Live Meta-approved and pending platform templates available for transactional receipts and campaigns</p>
+            <h2 className="font-semibold">Marketing WhatsApp templates</h2>
+            <p className="text-xs text-muted-foreground">Live Meta-approved and pending marketing templates available for campaigns</p>
           </div>
           {tpls.isLoading ? (
             <Skeleton className="h-32" />
           ) : tpls.isError ? (
             <p className="text-sm text-destructive">{errMsg(tpls.error)}</p>
-          ) : !tpls.data?.length ? (
-            <p className="text-sm text-muted-foreground">No templates configured.</p>
+          ) : !marketingTemplates.length ? (
+            <p className="text-sm text-muted-foreground">No marketing templates configured.</p>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
-              {tpls.data.map((t) => (
+              {marketingTemplates.map((t) => (
                 <div key={t.id} className="space-y-2 rounded-lg border p-3">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-xs font-semibold">{t.name}</span>
