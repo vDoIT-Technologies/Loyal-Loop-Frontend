@@ -122,7 +122,7 @@ describe("AdminTemplates integration", () => {
 });
 
 describe("Campaigns Owner Templates & 501 handling", () => {
-  it("shows 501 campaigns notice while still rendering live WhatsApp templates and selecting real template id", async () => {
+  it("shows 501 campaigns notice, disables New campaign, and renders only marketing templates", async () => {
     await loginAs("owner@demo.in");
     const origGet = api.get.bind(api);
     vi.spyOn(api, "get").mockImplementation((path, query) => {
@@ -136,18 +136,23 @@ describe("Campaigns Owner Templates & 501 handling", () => {
 
     expect(await screen.findByText("Campaigns API not enabled yet")).toBeInTheDocument();
     expect(await screen.findByText("we_miss_you")).toBeInTheDocument();
-    expect(screen.getByText("points_earned")).toBeInTheDocument();
+    expect(screen.queryByText("points_earned")).not.toBeInTheDocument();
+    expect(screen.queryByText("login_otp")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New campaign/i })).toBeDisabled();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /New campaign/i }));
-    const tplSelect = (await screen.findByRole("combobox", { name: "" }).catch(() => null)) as HTMLSelectElement | null;
-    if (tplSelect) {
-      expect(tplSelect.value).not.toBe("");
-      expect(tplSelect.value).not.toBe("tpl_winback");
-    } else {
-      await waitFor(() => {
-        const opts = screen.getAllByRole("option") as HTMLOptionElement[];
-        expect(opts.some((o) => o.selected && o.value !== "" && o.value !== "tpl_winback")).toBe(true);
-      });
-    }
+  it("opens New campaign and auto-selects a real marketing template UUID when campaigns API is available", async () => {
+    await loginAs("owner@demo.in");
+
+    renderPage(<Campaigns />);
+
+    const newBtn = await screen.findByRole("button", { name: /New campaign/i });
+    await waitFor(() => expect(newBtn).not.toBeDisabled());
+    fireEvent.click(newBtn);
+
+    await waitFor(() => {
+      const opts = screen.getAllByRole("option") as HTMLOptionElement[];
+      expect(opts.some((o) => o.selected && o.value !== "" && o.value !== "tpl_winback")).toBe(true);
+    });
   });
 });
