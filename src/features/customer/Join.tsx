@@ -6,13 +6,13 @@ import { useMutation } from "@tanstack/react-query";
 import { Gift, PartyPopper, Share2, Copy, ArrowLeft, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { joinOtp, joinShop, usePublicShop } from "@/api/hooks";
-import { joinSchema, type JoinForm } from "@/api/types";
+import { joinSchema, otpCodeSchema, type JoinForm } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, Skeleton } from "@/components/ui/misc";
 import { formatPhone, toE164 } from "@/lib/phone";
-import { cn } from "@/lib/utils";
-import { errMsg } from "@/lib/errors";
+import { cn, istToday } from "@/lib/utils";
+import { applyFieldErrors, errMsg } from "@/lib/errors";
 import { joinUrl } from "@/features/owner/QrStandee";
 import { CustomerShell } from "./CustomerShell";
 
@@ -24,11 +24,16 @@ export default function Join() {
   const [pending, setPending] = useState<{ phone_e164: string; name: string; birthday?: string; referral_code?: string } | null>(null);
   const [otp, setOtp] = useState<{ id: string; dev?: string; to: string } | null>(null);
   const [code, setCode] = useState("");
+  const [otpErr, setOtpErr] = useState<string>();
   const requestOtp = useMutation({
     mutationFn: (phone_e164: string) => joinOtp(slug, phone_e164),
     onSuccess: (r, phone_e164) => {
       setOtp({ id: r.otp_id, dev: r.dev_code, to: phone_e164 });
       setCode("");
+      setOtpErr(undefined);
+    },
+    onError: (err) => {
+      applyFieldErrors(err, f.setError, ["name", "birthday", "referral_code", "consent"]);
     },
   });
   const join = useMutation({
@@ -36,10 +41,22 @@ export default function Join() {
       if (!pending) throw new Error("Missing join details");
       return joinShop(slug, { ...pending, consent: true, otp_id: v.otp_id, code: v.code });
     },
+    onError: (err) => {
+      applyFieldErrors(err, f.setError, ["name", "birthday", "referral_code", "consent"]);
+    },
   });
   const e = f.formState.errors;
   const s = shop.data;
+  const today = istToday();
   const shareText = join.data && s ? `Join ${s.name} rewards with my code ${join.data.referral_code}: ${joinUrl(slug)}?ref=${join.data.referral_code}` : "";
+
+  const copyShare = () => {
+    if (!navigator.clipboard) {
+      toast.error("Copy not supported in this browser");
+      return;
+    }
+    navigator.clipboard.writeText(shareText).then(() => toast.success("Invite copied"), () => toast.error("Copy blocked"));
+  };
 
   return (
     <CustomerShell
@@ -60,13 +77,25 @@ export default function Join() {
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <Button variant="outline" asChild><a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noreferrer"><Share2 /> Share on WhatsApp</a></Button>
-            <Button variant="outline" onClick={() => navigator.clipboard?.writeText(shareText).then(() => toast.success("Invite copied"), () => toast.error("Copy blocked"))}><Copy /> Copy invite</Button>
+            <Button variant="outline" onClick={copyShare}><Copy /> Copy invite</Button>
           </div>
           <Button className="w-full" size="lg" asChild><Link to="/me/login">See my points</Link></Button>
         </div>
       ) : otp ? (
-        <form className="space-y-4 rounded-xl border bg-card p-6" onSubmit={(ev) => { ev.preventDefault(); join.mutate({ otp_id: otp.id, code: code.trim() }); }}>
-          <button type="button" onClick={() => { setOtp(null); setCode(""); join.reset(); }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+        <form
+          className="space-y-4 rounded-xl border bg-card p-6"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            const parsed = otpCodeSchema.safeParse(code);
+            if (!parsed.success) {
+              setOtpErr(parsed.error.issues[0]?.message ?? "Enter the 6-digit code");
+              return;
+            }
+            setOtpErr(undefined);
+            join.mutate({ otp_id: otp.id, code: parsed.data });
+          }}
+        >
+          <button type="button" onClick={() => { setOtp(null); setCode(""); setOtpErr(undefined); join.reset(); requestOtp.reset(); }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
             <ArrowLeft className="size-3.5" /> Change details
           </button>
           <div>
@@ -80,26 +109,35 @@ export default function Join() {
           )}
           <Input
             placeholder="••••••"
+            aria-label="6-digit verification code"
             value={code}
-            onChange={(ev) => setCode(ev.target.value.replace(/\D/g, "").slice(0, 6))}
+            onChange={(ev) => {
+              setCode(ev.target.value.replace(/\D/g, "").slice(0, 6));
+              if (otpErr) setOtpErr(undefined);
+              if (join.isError) join.reset();
+            }}
             maxLength={6}
             inputMode="numeric"
             autoComplete="one-time-code"
             className="h-14 text-center font-mono text-2xl tracking-[0.4em]"
           />
-          {join.isError && <p className="text-sm text-destructive">{errMsg(join.error)}</p>}
+          {(otpErr || join.isError) && <p className="text-sm text-destructive">{otpErr ?? errMsg(join.error)}</p>}
           {requestOtp.isError && <p className="text-sm text-destructive">{errMsg(requestOtp.error)}</p>}
           <Button size="lg" className={cn("h-12 w-full text-base")} disabled={code.length !== 6 || join.isPending}>
             {join.isPending ? "Verifying…" : "Confirm & join"}
           </Button>
-          <button type="button" onClick={() => requestOtp.mutate(otp.to)} disabled={requestOtp.isPending} className="w-full text-center text-xs text-muted-foreground hover:text-foreground">
+          <button type="button" onClick={() => requestOtp.mutate(otp.to)} disabled={requestOtp.isPending || join.isPending} className="w-full text-center text-xs text-muted-foreground hover:text-foreground">
             {requestOtp.isPending ? "Sending…" : "Resend code"}
           </button>
         </form>
       ) : (
         <>
           <div className="mb-6 flex items-center gap-4 lg:block">
-            <div className="grid size-14 shrink-0 place-items-center rounded-2xl bg-accent text-2xl font-extrabold text-primary lg:hidden">{s?.name[0]}</div>
+            {s?.logo_url ? (
+              <img src={s.logo_url} alt={s.name} className="size-14 shrink-0 rounded-2xl border object-cover lg:mb-3" />
+            ) : (
+              <div className="grid size-14 shrink-0 place-items-center rounded-2xl bg-accent text-2xl font-extrabold text-primary lg:hidden">{s?.name[0]}</div>
+            )}
             <div>
               <p className="hidden text-sm font-semibold text-primary lg:block">Join our rewards</p>
               <h2 className="text-xl font-extrabold lg:text-2xl">{s?.name}</h2>
@@ -107,17 +145,32 @@ export default function Join() {
               <p className="mt-1 hidden text-sm text-muted-foreground lg:block">Takes 20 seconds. We'll send your points to WhatsApp.</p>
             </div>
           </div>
-          <form className="space-y-4" onSubmit={f.handleSubmit((v) => { const e164 = toE164(v.phone); if (!e164) { setPhoneErr("Enter a valid mobile number"); return; } setPhoneErr(undefined); setPending({ phone_e164: e164, name: v.name, birthday: v.birthday || undefined, referral_code: v.referral_code || undefined }); requestOtp.mutate(e164); })}>
-            <Field label="WhatsApp number" error={phoneErr ?? e.phone?.message}>
+          <form
+            className="space-y-4"
+            onSubmit={f.handleSubmit((v) => {
+              const e164 = toE164(v.phone);
+              if (!e164) { setPhoneErr("Enter a valid mobile number"); return; }
+              setPhoneErr(undefined);
+              const ref = v.referral_code?.trim().toUpperCase();
+              setPending({
+                phone_e164: e164,
+                name: v.name.trim(),
+                birthday: v.birthday?.trim() || undefined,
+                referral_code: ref || undefined,
+              });
+              requestOtp.mutate(e164);
+            })}
+          >
+            <Field label="WhatsApp number" htmlFor="join-phone" error={phoneErr ?? e.phone?.message}>
               <div className="flex overflow-hidden rounded-md border border-input focus-within:ring-[3px] focus-within:ring-ring/40">
                 <span className="grid place-items-center border-r bg-muted px-3 text-sm font-semibold text-muted-foreground">+91</span>
-                <input inputMode="tel" placeholder="98765 43210" className="h-11 w-full bg-card px-3 text-base outline-none" {...f.register("phone")} />
+                <input id="join-phone" inputMode="tel" placeholder="98765 43210" className="h-11 w-full bg-card px-3 text-base outline-none" {...f.register("phone")} />
               </div>
             </Field>
-            <Field label="Your name" error={e.name?.message}><Input className="h-11 text-base" {...f.register("name")} /></Field>
+            <Field label="Your name" htmlFor="join-name" error={e.name?.message}><Input id="join-name" className="h-11 text-base" {...f.register("name")} /></Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Birthday" hint="For a birthday treat"><Input type="date" className="h-11" {...f.register("birthday")} /></Field>
-              <Field label="Referral code" hint="Optional"><Input className="h-11 uppercase" {...f.register("referral_code")} /></Field>
+              <Field label="Birthday" htmlFor="join-birthday" hint="For a birthday treat" error={e.birthday?.message}><Input id="join-birthday" type="date" max={today} className="h-11" {...f.register("birthday")} /></Field>
+              <Field label="Referral code" htmlFor="join-ref" hint="Optional" error={e.referral_code?.message}><Input id="join-ref" className="h-11 uppercase" {...f.register("referral_code")} /></Field>
             </div>
             <label className="flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm has-[:checked]:border-primary has-[:checked]:bg-accent">
               <input type="checkbox" className="mt-0.5 size-4 accent-[var(--primary)]" {...f.register("consent")} />
