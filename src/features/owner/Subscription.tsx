@@ -1,6 +1,7 @@
 import { Check, FileText } from "lucide-react";
 import { toast } from "sonner";
-import { useChangePlan, usePlans, useSubscription } from "@/api/hooks";
+import { USE_MOCKS } from "@/api/client";
+import { useChangePlan, useInvoicePdf, usePlans, useSubscription } from "@/api/hooks";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -23,9 +24,11 @@ const STATUS_TEXT: Record<SubscriptionStatus, (v: SubscriptionView) => string> =
 };
 
 export default function Subscription() {
-  const plans = usePlans(); const sub = useSubscription(); const change = useChangePlan();
+  const plans = usePlans(); const sub = useSubscription(); const change = useChangePlan(); const pdf = useInvoicePdf();
   const inv = useClientPagination(sub.data?.invoices);
   const current = sub.data?.subscription.plan;
+  // On trial, or after a halt/cancellation, the owner can still pay for the plan they're on.
+  const isPaying = sub.data?.subscription.status === "active" || sub.data?.subscription.status === "past_due";
   return (
     <>
       <PageHeader title="Subscription" description={sub.data ? STATUS_TEXT[sub.data.subscription.status](sub.data) : ""} />
@@ -41,9 +44,14 @@ export default function Subscription() {
               </CardHeader>
               <CardContent className="flex flex-1 flex-col gap-4">
                 <ul className="flex-1 space-y-1.5 text-sm">{p.features.map((f) => <li key={f} className="flex gap-2"><Check className="mt-0.5 size-4 shrink-0 text-primary" />{f}</li>)}</ul>
-                <Button variant={isCur ? "outline" : "default"} disabled={isCur || change.isPending}
-                  onClick={() => change.mutate(p.code, { onSuccess: () => toast.success(`Switched to ${p.name}. GST invoice generated.`), onError: toastError })}>
-                  {isCur ? "Current plan" : `Switch to ${p.name}`}
+                <Button variant={isCur && isPaying ? "outline" : "default"} disabled={!sub.data || (isCur && isPaying) || change.isPending}
+                  onClick={() => change.mutate(p.code, {
+                    onSuccess: ({ active }) => active
+                      ? toast.success(`You're on ${p.name} now. Your GST invoice is below.`)
+                      : toast.info(`Payment received. ${p.name} will be active in a few minutes.`),
+                    onError: toastError,
+                  })}>
+                  {change.isPending && change.variables === p.code ? "Waiting for payment…" : isCur ? (isPaying ? "Current plan" : `Subscribe to ${p.name}`) : `Switch to ${p.name}`}
                 </Button>
               </CardContent>
             </Card>
@@ -57,7 +65,7 @@ export default function Subscription() {
             <TableHeader><TableRow><TableHead>Invoice</TableHead><TableHead>Period</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">GST</TableHead><TableHead className="text-right">Total</TableHead><TableHead /></TableRow></TableHeader>
             <TableBody>{inv.pageItems.map((i) => (
               <TableRow key={i.id}><TableCell className="font-medium">{i.invoice_no}</TableCell><TableCell className="text-muted-foreground">{formatDate(i.period_start)} – {formatDate(i.period_end)}</TableCell><TableCell className="text-right">{formatPaise(i.amount_paise, { decimals: true })}</TableCell><TableCell className="text-right">{formatPaise(i.gst_paise, { decimals: true })}</TableCell><TableCell className="text-right font-semibold">{formatPaise(i.total_paise, { decimals: true })}</TableCell>
-                <TableCell><Button size="sm" variant="ghost" disabled={!i.pdf_url} onClick={() => toast.info("Invoice PDF is rendered by Puppeteer in the worker and opened via its signed S3 URL (pdf_url)")}><FileText /> PDF</Button></TableCell></TableRow>
+                <TableCell><Button size="sm" variant="ghost" disabled={pdf.isPending} onClick={() => USE_MOCKS ? toast.info("Invoice PDFs need the real backend") : pdf.mutate(i.id, { onError: toastError })}><FileText /> PDF</Button></TableCell></TableRow>
             ))}</TableBody>
           </Table>
           {sub.data && sub.data.invoices.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">No invoices yet — your first one is issued when the trial converts to a paid plan.</p>}
