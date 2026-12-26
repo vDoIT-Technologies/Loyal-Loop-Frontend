@@ -8,9 +8,10 @@ import {
   type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
   type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
   type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
-  type SegmentKey, type Session, type Shop, type SignupInput, type Subscription, type SubscriptionView,
+  type SegmentKey, type Session, type Shop, type SignupInput, type SubscriptionCheckout, type SubscriptionView,
   type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WhatsAppTemplate, type Membership,
 } from "./types";
+import { openCheckout } from "@/lib/razorpay";
 
 export const qk = {
   health: ["health"] as const,
@@ -207,23 +208,47 @@ async function openRazorpayCheckout(order: TopupOrder) {
       { headers: { "X-Razorpay-Signature": "valid-test-signature", "X-Razorpay-Event-Id": "evt_" + payment_id } });
     return;
   }
-  await new Promise<void>((res, rej) => {
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.onload = () => {
-      const rz = new (window as any).Razorpay({ key: order.key_id, order_id: order.razorpay_order_id, amount: order.amount_paise, currency: "INR", name: "LoyalLoop", description: "Message wallet top-up", handler: () => res(), modal: { ondismiss: () => rej(new Error("Payment cancelled")) } });
-      rz.open();
-    };
-    s.onerror = () => rej(new Error("Could not load Razorpay"));
-    document.body.appendChild(s);
-  });
+  await openCheckout({ key: order.key_id, order_id: order.razorpay_order_id, amount: order.amount_paise, currency: "INR", description: "Message wallet top-up" });
 }
 export const usePlans = () => useQuery({ queryKey: qk.plans, queryFn: () => api.get<Plan[]>("/plans") });
 export const useSubscription = () => useQuery({ queryKey: qk.subscription, queryFn: () => api.get<SubscriptionView>("/subscription") });
+/**
+ * Real mode: the API creates a Razorpay subscription, Checkout collects the payment, and the plan
+ * changes only when the webhook reaches the backend – so wait for that before calling it active.
+ * Mock mode: the mock backend switches the plan straight away.
+ */
 export function useChangePlan() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (plan: PlanCode) => api.post<Subscription>("/subscription/change", { plan }), onSuccess: () => inv(qk.subscription, qk.shop, ["audit"]) });
+  return useMutation({
+    mutationFn: async (plan: PlanCode): Promise<{ active: boolean }> => {
+      if (USE_MOCKS) {
+        await api.post("/subscription/change", { plan });
+        return { active: true };
+      }
+      const checkout = await api.post<SubscriptionCheckout>("/subscription/change", { plan });
+      await openCheckout({ key: checkout.key_id, subscription_id: checkout.subscription_id, description: "Monthly subscription" });
+      return { active: await waitForActivation(checkout.subscription_id) };
+    },
+    onSettled: () => inv(qk.subscription, qk.shop, ["audit"]),
+  });
 }
+const ACTIVATION_CHECKS = 15;
+const ACTIVATION_INTERVAL_MS = 2000;
+async function waitForActivation(subscriptionId: string) {
+  for (let i = 0; i < ACTIVATION_CHECKS; i++) {
+    // The payment already went through, so a failed check must not look like a failed payment.
+    const view = await api.get<SubscriptionView>("/subscription").catch(() => null);
+    if (view?.subscription.razorpay_subscription_id === subscriptionId && view.subscription.status === "active") return true;
+    await new Promise((resolve) => setTimeout(resolve, ACTIVATION_INTERVAL_MS));
+  }
+  return false;
+}
+/** Asks the API for a short-lived signed link, then downloads the PDF. */
+export const useInvoicePdf = () =>
+  useMutation({
+    mutationFn: (invoiceId: string) => api.get<{ url: string }>(`/subscription/invoices/${invoiceId}/pdf`),
+    onSuccess: ({ url }) => window.location.assign(url),
+  });
 
 // ---------------- reports
 export const useDashboard = () => useQuery({ queryKey: qk.dashboard, queryFn: () => api.get<DashboardStats>("/reports/dashboard") });
