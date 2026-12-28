@@ -224,9 +224,33 @@ r.get("/admin/stats", [...ADMIN], () => {
 });
 r.patch("/admin/shops/:id", [...ADMIN], (c) => {
   const s = t().shops.find((x) => x.id === c.params.id) ?? fail(404, "not_found", "Shop not found");
+  const statusIn = c.body.status;
+  const aiIn = c.body.ai_enabled;
+  if (statusIn === undefined && aiIn === undefined) fail(400, "validation_failed", "Send status or ai_enabled");
+  if (statusIn !== undefined && statusIn !== "active" && statusIn !== "suspended") fail(400, "validation_failed", "Status must be active or suspended");
+  if (aiIn !== undefined && typeof aiIn !== "boolean") fail(400, "validation_failed", "ai_enabled must be boolean");
+
+  const tb = t();
   const before = { status: s!.status, ai_enabled: s!.ai_enabled };
-  if (c.body.status) s!.status = c.body.status;
-  if ("ai_enabled" in c.body) s!.ai_enabled = !!c.body.ai_enabled;
+  if (statusIn === "suspended") {
+    s!.status = "suspended";
+  } else if (statusIn === "active" && s!.status === "suspended") {
+    const suspAudit = [...tb.audit_logs].reverse().find(
+      (a) =>
+        a.shop_id === s!.id &&
+        a.action === "admin.shop.update" &&
+        (a.after as { status?: string } | null)?.status === "suspended" &&
+        (a.before as { status?: string } | null)?.status !== "suspended",
+    );
+    const recorded = (suspAudit?.before as { status?: string } | null)?.status;
+    if (recorded === "trial" || recorded === "active" || recorded === "past_due") {
+      s!.status = recorded;
+    } else {
+      const sub = tb.subscriptions.find((x) => x.shop_id === s!.id);
+      s!.status = sub?.status === "active" ? "active" : s!.trial_ends_at > nowIso() ? "trial" : "past_due";
+    }
+  }
+  if (aiIn !== undefined) s!.ai_enabled = aiIn;
   s!.updated_at = nowIso();
   audit(c, "admin.shop.update", "shop", s!.id, before, { status: s!.status, ai_enabled: s!.ai_enabled }, s!.id);
   return toShop(s!);
@@ -234,11 +258,37 @@ r.patch("/admin/shops/:id", [...ADMIN], (c) => {
 r.get("/admin/pricing", [...ADMIN], () => ({ pricing: t().platform_pricing[0], plans: t().plans }));
 r.put("/admin/pricing", [...ADMIN], (c) => {
   const tb = t(); const p = tb.platform_pricing[0];
+  const hasPriceChange = ["utility_paise", "marketing_paise", "authentication_paise"].some((k) => c.body.pricing?.[k] !== undefined);
+  const planUpdates: Array<{
+    code?: string;
+    name?: string;
+    price_paise?: number;
+    max_outlets?: number;
+    features?: string[];
+    active?: boolean;
+  }> = Array.isArray(c.body.plans) ? c.body.plans : [];
+  const hasPlanChange = planUpdates.some(
+    (np) => np && typeof np === "object" && Object.entries(np).some(([k, v]) => k !== "code" && v !== undefined),
+  );
+  if (!hasPriceChange && !hasPlanChange) fail(400, "validation_failed", "Send at least one price or plan field to change");
+
   for (const k of ["utility_paise", "marketing_paise", "authentication_paise"] as const) if (c.body.pricing?.[k] !== undefined) {
-    const v = Number(c.body.pricing[k]); if (!Number.isInteger(v) || v < 0) fail(400, "bad_price", `${k} must be integer paise`); p[k] = v;
+    const v = c.body.pricing[k]; if (typeof v !== "number" || !Number.isInteger(v) || v < 0) fail(400, "validation_failed", `${k} must be integer paise >= 0`); p[k] = v;
   }
   p.updated_at = nowIso();
-  if (Array.isArray(c.body.plans)) for (const np of c.body.plans) { const row = tb.plans.find((x) => x.code === np.code); if (row) Object.assign(row, { name: np.name ?? row.name, price_paise: Number(np.price_paise ?? row.price_paise), max_outlets: Number(np.max_outlets ?? row.max_outlets), features: np.features ?? row.features, active: np.active ?? row.active }); }
+  for (const np of planUpdates) {
+    const row = tb.plans.find((x) => x.code === np.code) ?? fail(400, "validation_failed", `Unknown plan ${np?.code}`);
+    if (np.price_paise !== undefined && (typeof np.price_paise !== "number" || !Number.isInteger(np.price_paise) || np.price_paise < 0)) fail(400, "validation_failed", "price_paise must be integer >= 0");
+    if (np.max_outlets !== undefined && (typeof np.max_outlets !== "number" || !Number.isInteger(np.max_outlets) || np.max_outlets < 1)) fail(400, "validation_failed", "max_outlets must be integer >= 1");
+    if (np.name !== undefined && !String(np.name).trim()) fail(400, "validation_failed", "Plan name cannot be empty");
+    Object.assign(row!, {
+      name: np.name !== undefined ? String(np.name).trim() : row!.name,
+      price_paise: np.price_paise ?? row!.price_paise,
+      max_outlets: np.max_outlets ?? row!.max_outlets,
+      features: np.features ?? row!.features,
+      active: np.active !== undefined ? !!np.active : row!.active,
+    });
+  }
   audit(c, "admin.pricing.update", "platform_pricing", "1", null, { pricing: p }, null);
   return { pricing: p, plans: tb.plans };
 });
