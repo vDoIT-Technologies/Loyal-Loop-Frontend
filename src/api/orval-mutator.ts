@@ -1,4 +1,4 @@
-// Bridges orval-generated hooks to our client (auth header, refresh, idempotency, mocks).
+// Bridges orval-generated hooks to our client (auth header, refresh, idempotency).
 import { request } from "./client";
 
 export const orvalFetch = <T>(cfg: { url: string; method: string; data?: unknown; headers?: Record<string, string>; params?: Record<string, string> }) =>

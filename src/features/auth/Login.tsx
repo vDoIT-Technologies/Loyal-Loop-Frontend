@@ -4,7 +4,6 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { USE_MOCKS } from "@/api/client";
 import { authApi } from "@/api/hooks";
 import { ApiError, loginSchema, type LoginInput } from "@/api/types";
 import { homeFor, useAuth } from "@/auth/AuthProvider";
@@ -16,6 +15,7 @@ import { Logo } from "@/components/layout/Brand";
 import { applyFieldErrors, errMsg } from "@/lib/errors";
 import { decodeGoogleIdToken, loadGoogleIdentity } from "@/lib/googleAuth";
 
+// Accounts created by the backend's `npm run db:seed`
 const DEMO = {
   owner: { email: "owner@demo.in", password: "demo1234", label: "Owner · Brew & Bake" },
   staff: { email: "staff@demo.in", password: "demo1234", label: "Staff · Indiranagar" },
@@ -74,7 +74,7 @@ export default function Login() {
 
   // Initialize official Google Sign-In button when running against real Express API with VITE_GOOGLE_CLIENT_ID
   useEffect(() => {
-    if (USE_MOCKS || !GOOGLE_CLIENT_ID || !googleBtnRef.current) return;
+    if (!GOOGLE_CLIENT_ID || !googleBtnRef.current) return;
     let active = true;
     loadGoogleIdentity()
       .then((gsi) => {
@@ -103,7 +103,7 @@ export default function Login() {
   }, []);
 
   const handleFallbackGoogleClick = () => {
-    if (!USE_MOCKS && !GOOGLE_CLIENT_ID) {
+    if (!GOOGLE_CLIENT_ID) {
       setGoogleSetupErr("Google sign-in is not configured (set VITE_GOOGLE_CLIENT_ID)");
       return;
     }
@@ -121,7 +121,7 @@ export default function Login() {
             <CardDescription>Owners, staff and platform admins</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {!USE_MOCKS && GOOGLE_CLIENT_ID ? (
+            {GOOGLE_CLIENT_ID ? (
               <div ref={googleBtnRef} className="flex min-h-10 w-full justify-center" />
             ) : (
               <Button type="button" variant="outline" className="w-full" onClick={handleFallbackGoogleClick} disabled={google.isPending}>
@@ -142,7 +142,7 @@ export default function Login() {
             <p className="text-center text-sm text-muted-foreground">New shop? <Link to="/signup" className="font-semibold text-primary">Start free trial</Link> · Customer? <Link to="/me/login" className="font-semibold text-primary">Check points</Link></p>
           </CardContent>
         </Card>
-        {USE_MOCKS && (
+        {import.meta.env.DEV && (
           <Card className="border-dashed bg-transparent shadow-none">
             <CardContent className="space-y-2 pt-5">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Demo accounts</p>

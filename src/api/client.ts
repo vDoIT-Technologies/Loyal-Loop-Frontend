@@ -1,26 +1,10 @@
 /**
- * Typed fetch client — ONE code path for the mock backend and the real Express API.
- *
- *   VITE_USE_MOCKS (default true) → `fetch` is swapped for the in-browser mock backend (src/mocks/http.ts),
- *                                   which returns real `Response` objects from the same /api/v1 routes.
- *   VITE_USE_MOCKS=false           → real `fetch` to VITE_API_URL (Vite proxies /api → :4000 in dev).
- *
- * Everything else — JSON parsing, {code,message} errors, Bearer token, 401 → /auth/refresh retry,
- * Idempotency-Key — is identical, so going live is a single env change.
+ * Typed fetch client for the Express API at VITE_API_URL (Vite proxies /api → 127.0.0.1:4000 in dev).
+ * Handles JSON parsing, {code,message} errors, Bearer token, 401 → /auth/refresh retry and Idempotency-Key.
  */
 import { ApiError } from "./types";
 
 const BASE = import.meta.env.VITE_API_URL ?? "/api/v1";
-export const USE_MOCKS =
-  import.meta.env.MODE === "test" || import.meta.env.MODE === "preview" || import.meta.env.VITE_USE_MOCKS !== "false";
-
-type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
-let mockFetchPromise: Promise<FetchLike> | null = null;
-const transport: FetchLike = (input, init) => {
-  if (!USE_MOCKS) return fetch(input, init);
-  mockFetchPromise ??= import("@/mocks/http").then((m) => m.mockFetch as FetchLike); // mock code is lazy-loaded, never in the prod bundle path
-  return mockFetchPromise.then((f) => f(input, init));
-};
 
 // ── access token: memory + sessionStorage (refresh token is an httpOnly cookie set by the API) ──
 const TOKEN_KEY = "ll.token";
@@ -99,7 +83,7 @@ export async function request<T>(method: Method, path: string, opts: RequestOpts
     return { method, headers, credentials: "include", body: opts.body === undefined ? undefined : JSON.stringify(opts.body) };
   };
 
-  const res = await sendWithRetry(path, () => transport(BASE + path + (qs === "?" ? "" : qs), build()));
+  const res = await sendWithRetry(path, () => fetch(BASE + path + (qs === "?" ? "" : qs), build()));
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new ApiError(res.status, err.code ?? "error", err.message ?? res.statusText, err.details);
@@ -112,7 +96,7 @@ export async function request<T>(method: Method, path: string, opts: RequestOpts
 /** One refresh at a time; concurrent 401s wait for the same promise. */
 let refreshing: Promise<boolean> | null = null;
 async function tryRefresh() {
-  refreshing ??= transport(BASE + "/auth/refresh", { method: "POST", credentials: "include", headers: { Accept: "application/json" } })
+  refreshing ??= fetch(BASE + "/auth/refresh", { method: "POST", credentials: "include", headers: { Accept: "application/json" } })
     .then(async (r) => {
       if (!r.ok) { setAccessToken(null); return false; }
       const { access_token } = await r.json();
@@ -136,7 +120,7 @@ export const api = {
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
       return { method: "GET", headers, credentials: "include" };
     };
-    const res = await sendWithRetry(p, () => transport(BASE + p, build()));
+    const res = await sendWithRetry(p, () => fetch(BASE + p, build()));
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new ApiError(res.status, err.code ?? "error", err.message ?? res.statusText, err.details);
@@ -156,7 +140,7 @@ export const api = {
     const run = () => {
       const headers: Record<string, string> = { "Content-Type": file.type };
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-      return transport(url, { method: "PUT", headers, credentials: "include", body: file });
+      return fetch(url, { method: "PUT", headers, credentials: "include", body: file });
     };
     const res = await sendWithRetry("/uploads/local", run, { refreshOn401: allowRefresh, notifyOn401: true });
     if (!res.ok) {

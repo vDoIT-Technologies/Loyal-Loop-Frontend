@@ -1,12 +1,11 @@
 /**
  * One SPA, code-split by route (PDF §5): owner dashboard, staff screen, customer pages, admin.
- * Preview/demo builds use hash routing so the bundle works from any static host.
+ * VITE_ROUTER=hash switches to hash routing for static hosts without SPA rewrites.
  */
 import { lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, createHashRouter, Outlet } from "react-router";
 import { AuthProvider, RequireRole } from "./auth/AuthProvider";
 import { RouteError } from "./components/layout/RouteError";
-import { USE_MOCKS } from "./api/client";
 
 
 const Home = lazy(() => import("./features/Home"));
@@ -42,7 +41,7 @@ function Root() {
       <Suspense fallback={<div className="grid h-dvh place-items-center text-sm text-muted-foreground">Loading…</div>}>
         <Outlet />
       </Suspense>
-      {USE_MOCKS && <Suspense><DevDock /></Suspense>}
+      {import.meta.env.DEV && <Suspense><DevDock /></Suspense>}
     </AuthProvider>
   );
 }
@@ -92,5 +91,5 @@ const routes = [
   },
 ];
 
-const useHash = import.meta.env.MODE === "preview" || import.meta.env.VITE_ROUTER === "hash";
+const useHash = import.meta.env.VITE_ROUTER === "hash";
 export const router = useHash ? createHashRouter(routes) : createBrowserRouter(routes);

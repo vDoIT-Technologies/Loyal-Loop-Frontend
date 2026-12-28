@@ -4,7 +4,6 @@ COPY package*.json ./
 RUN npm ci
 COPY . .
 ARG VITE_API_URL=/api/v1
-ARG VITE_USE_MOCKS=false
 RUN npm run build
 
 FROM nginx:1.27-alpine

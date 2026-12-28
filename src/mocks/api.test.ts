@@ -1,6 +1,6 @@
 /**
  * Contract tests for the "Definition of Done" — run through the real API client (same code path as production),
- * against the mock backend. The same scenarios should pass against the Express API with VITE_USE_MOCKS=false.
+ * against the mock backend. The same scenarios should pass against the Express API.
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { api, request, setAccessToken } from "@/api/client";

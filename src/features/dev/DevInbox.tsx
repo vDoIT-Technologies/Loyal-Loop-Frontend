@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { RotateCcw, Hourglass, Cake, ArrowLeft } from "lucide-react";
+import { Hourglass, Cake, ArrowLeft } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { devApi, useDevInbox, type InboxMessage } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
@@ -55,7 +55,6 @@ export default function DevInbox() {
             <CardContent className="space-y-2">
               <Button variant="outline" className="w-full" onClick={() => run(devApi.expire, (r) => `Expired ${r.expired_entries} entries`)}><Hourglass /> Run points expiry</Button>
               <Button variant="outline" className="w-full" onClick={() => run(devApi.birthdays, (r) => `${r.birthday_bonuses} birthday bonuses`)}><Cake /> Run birthday bonuses</Button>
-              <Button variant="outline" className="w-full text-destructive" onClick={() => run(devApi.reset, () => "Demo data reset")}><RotateCcw /> Reset demo data</Button>
             </CardContent></Card>
         </div>
       </div>

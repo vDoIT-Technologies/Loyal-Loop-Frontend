@@ -3,7 +3,6 @@ import { Link } from "react-router";
 import QRCode from "qrcode";
 import { Printer, ExternalLink, Copy, Download } from "lucide-react";
 import { toast } from "sonner";
-import { USE_MOCKS } from "@/api/client";
 import { downloadQrStandeePdf, useRule, useShop } from "@/api/hooks";
 import { PageHeader, Logo } from "@/components/layout/Brand";
 import { Button } from "@/components/ui/button";
@@ -11,8 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { toastError } from "@/lib/errors";
 
 export function joinUrl(slug: string) {
-  const base = window.location.href.split("#")[0].replace(/\/app.*$/, "");
-  return import.meta.env.MODE === "preview" ? `${base}#/c/${slug}/join` : `${window.location.origin}/c/${slug}/join`;
+  return `${window.location.origin}/c/${slug}/join`;
 }
 
 export default function QrStandee() {
@@ -23,10 +21,6 @@ export default function QrStandee() {
   useEffect(() => { if (url) QRCode.toString(url, { type: "svg", margin: 1, color: { dark: "#0f3d2e" } }).then(setSvg); }, [url]);
 
   const onDownloadPdf = async () => {
-    if (USE_MOCKS) {
-      toast.info("PDF download runs on the backend — use Print in demo mode");
-      return;
-    }
     setPdfBusy(true);
     try {
       const blob = await downloadQrStandeePdf();

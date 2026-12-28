@@ -1,8 +1,8 @@
 # LoyalLoop — End-to-end workflow
 
 Every flow below is implemented in this repo. The route column is where it lives in the SPA; the API column is the REST call the
-backend (`<project>-backend`, Express + Prisma) must implement — the in-browser mock (`src/mocks/server.ts`) already implements
-them with the same shapes and rules, so the frontend can be built and tested before the backend is ready.
+backend (`<project>-backend`, Express + Prisma) must implement — the test-only mock (`src/mocks`) implements
+them with the same shapes and rules for the Vitest suite.
 
 ## 1. System view
 

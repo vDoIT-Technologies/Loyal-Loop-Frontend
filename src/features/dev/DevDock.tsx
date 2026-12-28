@@ -7,7 +7,8 @@ import { InboxList } from "./DevInbox";
 /** Floating dev inbox: shows what the ConsoleProvider "sent" on WhatsApp (OTPs, receipts, campaigns). */
 export function DevDock() {
   const [open, setOpen] = useState(false);
-  const { data } = useDevInbox();
+  const { data, isError } = useDevInbox();
+  if (isError) return null; // API doesn't serve /dev/inbox
   return (
     <div className="fixed right-4 bottom-4 z-50 print:hidden">
       {open && (

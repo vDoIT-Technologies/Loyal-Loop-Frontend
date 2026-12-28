@@ -24,8 +24,8 @@ npm install
 npm run dev                   # http://localhost:5173
 ```
 
-Runs on the in-browser mock API by default — no backend or `.env` needed.
-To use the real Express backend, start it on `:4000` and add `VITE_USE_MOCKS=false` to `.env`.
+Needs the Express backend running on `http://127.0.0.1:4000` (Vite proxies `/api` to it). No `.env` needed.
+The demo logins below come from the backend's `npm run db:seed`.
 
 | Demo login | Email / password |
 |---|---|
@@ -33,7 +33,7 @@ To use the real Express backend, start it on `:4000` and add `VITE_USE_MOCKS=fal
 | Staff (Indiranagar) | staff@demo.in / demo1234 |
 | Second tenant (Glow Salon) | glow@demo.in / demo1234 |
 | Super admin | admin@loyalloop.in / admin1234 |
-| Customer | +91 98765 43210 → OTP appears in the **Dev inbox** |
+| Customer | +91 98765 43210 → OTP is shown on screen when the API runs in development |
 
 ## Scripts
 
@@ -42,17 +42,16 @@ To use the real Express backend, start it on `:4000` and add `VITE_USE_MOCKS=fal
 | `npm run dev` | Vite dev server |
 | `npm run typecheck` | `tsc -b` |
 | `npm test` | Vitest — business-rule contract tests (ledger, idempotency, isolation, OTP, consent, webhooks, AI off) |
-| `npm run e2e` | Playwright — staff earn+redeem, customer QR join, owner onboarding |
+| `npm run e2e` | Playwright against the running backend (writes to its database; not run in CI) — staff earn+redeem, customer QR join, owner onboarding |
 | `npm run build` | Production build (browser routing, real API) |
-| `npm run build:preview` | Self-contained demo build (hash routing + in-browser mock API) |
 | `npm run gen:api` | Regenerate typed client/hooks from backend OpenAPI |
 
 ## Structure
 
 ```
 src/
-  api/          client.ts (JWT + refresh-cookie retry, Idempotency-Key, mock switch) · hooks.ts (all TanStack Query hooks) · types.ts (PDF §7 data model + Zod form schemas)
-  mocks/        db.ts (seeded data) · server.ts (mock REST API enforcing PDF §8 rules) · server.test.ts
+  api/          client.ts (JWT + refresh-cookie retry, Idempotency-Key) · hooks.ts (all TanStack Query hooks) · types.ts (PDF §7 data model + Zod form schemas)
+  mocks/        test-only in-memory API, never imported by the app
   auth/         AuthProvider, RequireRole guards (owner / staff / customer / super_admin)
   components/   ui/ (shadcn) · layout/ (OwnerLayout, AdminLayout, Brand)
   features/
@@ -86,10 +85,10 @@ src/
 
 `src/mocks/schema.test.ts` parses `db/schema.prisma` and fails if any mock table's columns or enum values drift from it.
 
-## Mock backend → real API
+## API connection
 
-The app always talks HTTP to `/api/v1`. With mocks on (default), `fetch` is swapped for an in-browser backend that returns real
-`Response` objects; everything else (JSON, errors, Bearer token, 401 → refresh, Idempotency-Key) is the same code path.
+The app always calls the Express API at `/api/v1` (set `VITE_API_URL` to change it). Only the Vitest suite uses
+`src/mocks`: `src/test-setup.ts` replaces `fetch` with it so tests run without a server.
 
 ```
 src/mocks/
@@ -97,8 +96,7 @@ src/mocks/
   routes.ts          every /api/v1 route: method + path + roles → service   ← the contract the Express API implements
   router.ts          tiny router, HttpError
   services/          auth · points · campaigns · billing · messaging (ConsoleProvider + Redis OTP) · reports · common
-  db/                store (21 PDF tables + Redis keys, localStorage) · seed · ops (ledger/wallet invariants) · util
+  db/                store (21 PDF tables + Redis keys) · seed · ops (ledger/wallet invariants) · util
 ```
 
-**Going live:** set `VITE_USE_MOCKS=false` (and `VITE_API_URL` if the API isn't on `/api/v1`). No component or hook changes.
 Run `npm run gen:api` to regenerate types from the backend's OpenAPI doc.

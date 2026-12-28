@@ -1,6 +1,6 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, USE_MOCKS } from "./client";
+import { api } from "./client";
 import {
   ApiError,
   updateConsentSchema,
@@ -195,18 +195,10 @@ export function useTopup() {
   });
 }
 /**
- * Real mode: loads Razorpay Checkout (test keys) and resolves on success; the wallet is credited by
+ * Loads Razorpay Checkout (test keys) and resolves on success; the wallet is credited by
  * the backend only when the signed `payment.captured` webhook arrives (then the wallet query refetches).
- * Mock mode: plays Razorpay's part — posts the same signed webhook to the mock backend.
  */
 async function openRazorpayCheckout(order: TopupOrder) {
-  if (USE_MOCKS) {
-    const payment_id = "pay_test_" + Math.random().toString(36).slice(2, 12);
-    await api.post("/webhooks/razorpay",
-      { event: "payment.captured", payload: { payment: { entity: { id: payment_id, order_id: order.razorpay_order_id, amount: order.amount_paise, status: "captured" } } } },
-      { headers: { "X-Razorpay-Signature": "valid-test-signature", "X-Razorpay-Event-Id": "evt_" + payment_id } });
-    return;
-  }
   await new Promise<void>((res, rej) => {
     const s = document.createElement("script");
     s.src = "https://checkout.razorpay.com/v1/checkout.js";
@@ -280,9 +272,8 @@ export function useSetTemplateStatus() {
 export type InboxMessage = MessageLog & { shop_name: string };
 export const useDevInbox = () => useQuery({ queryKey: qk.inbox, queryFn: () => api.get<InboxMessage[]>("/dev/inbox"), refetchInterval: (q) => (q.state.error ? false : 2000), retry: false });
 export const devApi = {
-  /** Simulates Meta's inbound-message webhook (a customer replying on WhatsApp). */
-  inbound: (from: string, text: string) => api.post<{ opted_out?: number }>("/webhooks/whatsapp", { type: "message", event_id: "evt_in_" + Date.now(), from, text }),
+  /** Simulates a customer replying on WhatsApp. */
+  inbound: (from: string, text: string) => api.post<{ opted_out?: number }>("/dev/inbound", { from, text }),
   expire: () => api.post<{ expired_entries: number }>("/dev/jobs/expire-points"),
   birthdays: () => api.post<{ birthday_bonuses: number }>("/dev/jobs/birthdays"),
-  reset: () => api.post("/dev/reset"),
 };

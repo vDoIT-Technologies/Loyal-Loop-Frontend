@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, getAccessToken, setAccessToken, setAuthLifecycleHooks, USE_MOCKS } from "@/api/client";
+import { api, getAccessToken, setAccessToken, setAuthLifecycleHooks } from "@/api/client";
 import type { Role, Session } from "@/api/types";
 
 type User = Session["user"];
@@ -54,9 +54,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setAuthLifecycleHooks({ onUnauthorized: null, allowRefresh: true });
   }, [clearLocalSession, user?.role]);
 
-  // Verify persisted real-API sessions once on mount; avoid firing /auth/me right after login/signup.
+  // Verify persisted sessions once on mount; avoid firing /auth/me right after login/signup.
   useEffect(() => {
-    if (USE_MOCKS) return;
     const initialUser = load();
     if (!initialUser || !getAccessToken()) return;
     let active = true;

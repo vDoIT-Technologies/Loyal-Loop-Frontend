@@ -4,14 +4,12 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // "preview" mode builds a self-contained demo (hash routing + in-browser mock API)
-  base: mode === "preview" ? "./" : "/",
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   server: {
     port: 5173,
-    proxy: { "/api": { target: "http://localhost:4000", changeOrigin: true } },
+    proxy: { "/api": { target: "http://127.0.0.1:4000", changeOrigin: true } },
   },
   build: {
     chunkSizeWarningLimit: 700,
@@ -31,4 +29,4 @@ export default defineConfig(({ mode }) => ({
     setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
   },
-}));
+});

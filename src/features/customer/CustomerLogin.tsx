@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { MessageCircle, ArrowLeft } from "lucide-react";
-import { USE_MOCKS } from "@/api/client";
 import { authApi } from "@/api/hooks";
 import { customerOtpRequestSchema, customerOtpVerifySchema } from "@/api/types";
 import { useAuth } from "@/auth/AuthProvider";
@@ -13,7 +12,7 @@ import { CustomerShell } from "./CustomerShell";
 
 export default function CustomerLogin() {
   const nav = useNavigate(); const { signIn, user } = useAuth();
-  const [phone, setPhone] = useState(USE_MOCKS ? "98765 43210" : ""); const [otp, setOtp] = useState<{ id: string; dev?: string; to: string } | null>(null);
+  const [phone, setPhone] = useState(""); const [otp, setOtp] = useState<{ id: string; dev?: string; to: string } | null>(null);
   const [code, setCode] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -65,7 +64,7 @@ export default function CustomerLogin() {
                 <div key={i} className={cn("grid aspect-[4/5] place-items-center rounded-xl border-2 bg-card font-mono text-2xl font-bold", i === code.length ? "border-primary ring-4 ring-primary/10" : "border-input")}>{code[i] ?? ""}</div>
               ))}</div>
             </div>
-            {otp.dev && <p className="text-center text-xs text-muted-foreground">Dev: check the Dev inbox · code {otp.dev}</p>}
+            {otp.dev && <p className="text-center text-xs text-muted-foreground">Dev: code {otp.dev}</p>}
             <Button size="lg" className="h-12 w-full text-base" disabled={busy || code.length !== 6}>{busy ? "Verifying…" : "Verify"}</Button>
             <div className="flex justify-between text-sm">
               <button type="button" onClick={() => { setOtp(null); setCode(""); setErr(""); }} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Change number</button>

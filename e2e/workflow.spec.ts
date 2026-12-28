@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-// Runs against the preview build (mock API) — same flow should pass against staging with real API.
+// Runs against the dev server and the real API: start the backend on :4000 with seeded demo data first.
+// Writes to that backend's database.
 test("staff adds points then redeems with OTP", async ({ page }) => {
-  await page.goto("/#/login?as=staff");
+  await page.goto("/login?as=staff");
   await page.getByPlaceholder("Customer mobile").fill("9876543210");
   await expect(page.getByText("Aarav Sharma")).toBeVisible();
   await page.getByPlaceholder("Bill amount").fill("640");
@@ -21,7 +22,7 @@ test("staff adds points then redeems with OTP", async ({ page }) => {
 });
 
 test("customer joins via QR link and sees points", async ({ page }) => {
-  await page.goto("/#/c/brew-and-bake/join");
+  await page.goto("/c/brew-and-bake/join");
   await page.getByPlaceholder("98765 43210").fill("9812312312");
   await page.locator("input[name=name]").fill("Test User");
   await page.locator("input[name=consent]").check();
@@ -35,7 +36,7 @@ test("customer joins via QR link and sees points", async ({ page }) => {
 });
 
 test("owner onboarding: signup → dashboard in one flow", async ({ page }) => {
-  await page.goto("/#/signup");
+  await page.goto("/signup");
   await page.locator("input[name=owner_name]").fill("Test Owner");
   await page.locator("input[name=email]").fill(`t${Date.now()}@shop.in`);
   await page.locator("input[name=password]").fill("password123");

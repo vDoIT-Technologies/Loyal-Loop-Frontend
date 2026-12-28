@@ -1,6 +1,6 @@
 /**
  * Mock backend HTTP layer: (url, RequestInit) → real `Response`, exactly like `fetch` against the Express API.
- * The API client swaps `fetch` for this function when VITE_USE_MOCKS is on — nothing else in the app changes.
+ * Test-only: src/test-setup.ts installs it as `fetch`. The app never imports it.
  * Each request: parse → auth (Bearer JWT) → role check → handler in a DB transaction → JSON / CSV response.
  */
 import { getDb, transaction } from "./db/store";
