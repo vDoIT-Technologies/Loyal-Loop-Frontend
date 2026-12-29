@@ -11,6 +11,7 @@ import {
   estimateCampaignSchema,
   updateConsentSchema,
   updateTemplateStatusSchema,
+  walletTopupPayloadSchema,
   type AdminUpdatePricingPayload, type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
   type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
   type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
@@ -228,19 +229,42 @@ export const aiWrite = (segment_key: SegmentKey, goal?: string) => {
   return api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", parsed);
 };
 
+const TOPUP_CHECKS = 15;
+const TOPUP_INTERVAL_MS = 2000;
+async function waitForTopupCredit(beforeBalance: number, addedPaise: number) {
+  for (let i = 0; i < TOPUP_CHECKS; i++) {
+    const view = await api.get<WalletView>("/wallet").catch(() => null);
+    if (view && view.balance_paise >= beforeBalance + addedPaise) return true;
+    await new Promise((resolve) => setTimeout(resolve, TOPUP_INTERVAL_MS));
+  }
+  return false;
+}
+
 // ---------------- wallet & subscription
-export const useWallet = () => useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet") });
+export const useWallet = (enabled = true) =>
+  useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet"), enabled });
 export const useWalletTransactions = (page = 1) =>
   useQuery({ queryKey: qk.walletTxns(page), queryFn: () => paged<WalletTransaction>("/wallet/transactions", page), placeholderData: keepPreviousData });
 export function useTopup() {
+  const qc = useQueryClient();
   const inv = useInvalidate();
   return useMutation({
-    mutationFn: async (amount_paise: number) => {
-      const order = await api.post<TopupOrder>("/wallet/topup", { amount_paise });
+    mutationFn: async (amount_paise: number): Promise<{ order: TopupOrder; credited: boolean }> => {
+      const parsed = walletTopupPayloadSchema.parse({ amount_paise });
+      const cached = qc.getQueryData<WalletView>(qk.wallet);
+      const beforeBalance =
+        cached?.balance_paise ??
+        (await api.get<WalletView>("/wallet").catch(() => null))?.balance_paise ??
+        0;
+      const order = await api.post<TopupOrder>("/wallet/topup", parsed);
       await openRazorpayCheckout(order);
-      return order;
+      if (USE_MOCKS) {
+        return { order, credited: true };
+      }
+      const credited = await waitForTopupCredit(beforeBalance, parsed.amount_paise);
+      return { order, credited };
     },
-    onSuccess: () => inv(qk.wallet, qk.dashboard),
+    onSettled: () => inv(qk.wallet, qk.shop, qk.dashboard),
   });
 }
 /**
