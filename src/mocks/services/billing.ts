@@ -8,9 +8,22 @@ import { audit, paginate, shopOf, toInvoice } from "./common";
 
 export const RAZORPAY_TEST_SIGNATURE = "valid-test-signature"; // real backend: HMAC-SHA256(body, webhook secret)
 
+const LOW_BALANCE_MIN_PAISE = 10_000;
+
 export function wallet(c: Ctx) {
   const s = shopOf(c);
-  return { balance_paise: s.wallet_balance_paise, pricing: t().platform_pricing[0] };
+  const sinceMs = Date.now() - 30 * DAY;
+  const spend30dPaise = t()
+    .wallet_transactions.filter(
+      (w) => w.shop_id === s.id && w.type === "debit" && Date.parse(w.created_at) >= sinceMs,
+    )
+    .reduce((sum, w) => sum + Math.abs(w.amount_paise), 0);
+  const threshold = Math.max(LOW_BALANCE_MIN_PAISE, Math.round(spend30dPaise / 30));
+  return {
+    balance_paise: s.wallet_balance_paise,
+    low_balance: s.wallet_balance_paise < threshold,
+    pricing: t().platform_pricing[0],
+  };
 }
 
 /** GET /wallet/transactions?page&limit — newest first (insertion order breaks ties, so the running balance reads correctly). */

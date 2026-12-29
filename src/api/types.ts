@@ -79,7 +79,7 @@ export interface CustomerMembershipView {
   ledger: PointsLedger[];
 }
 
-export interface WalletView { balance_paise: number; pricing: PlatformPricing } // transactions: GET /wallet/transactions (paged)
+export interface WalletView { balance_paise: number; low_balance: boolean; pricing: PlatformPricing } // transactions: GET /wallet/transactions (paged)
 export interface SubscriptionView { subscription: Subscription; plan: Plan; shop_status: ShopRow["status"]; trial_ends_at: string; invoices: Invoice[]; outlets: number }
 export interface SubscriptionCheckout { subscription_id: string; short_url: string; key_id: string; plan: Plan["code"]; quantity: number; amount_paise: number; gst_paise: number; total_paise: number; currency: "INR"; status: "pending" }
 export interface TopupOrder { order_id: string; razorpay_order_id: string; amount_paise: number; currency: "INR"; key_id: string }
@@ -393,6 +393,28 @@ export const joinSchema = z.object({
   consent: z.literal(true, { error: "Please agree to receive WhatsApp updates" }),
 });
 export type JoinForm = z.input<typeof joinSchema>;
+
+export const MIN_WALLET_TOPUP_PAISE = 10_000;
+
+export const walletTopupFormSchema = z.object({
+  amount: z
+    .string()
+    .trim()
+    .min(1, "Enter a top-up amount in ₹")
+    .refine(
+      (v) => /^\d+(\.\d{1,2})?$/.test(v),
+      "Enter a valid amount in ₹ (e.g. 500 or 500.50)",
+    )
+    .refine((v) => {
+      const paise = rupeesToPaise(v);
+      return Number.isSafeInteger(paise) && paise >= MIN_WALLET_TOPUP_PAISE;
+    }, "Minimum top-up is ₹100"),
+});
+export type WalletTopupForm = z.input<typeof walletTopupFormSchema>;
+
+export const walletTopupPayloadSchema = z.object({
+  amount_paise: z.number().int().min(MIN_WALLET_TOPUP_PAISE, "Minimum top-up is ₹100"),
+});
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) {
