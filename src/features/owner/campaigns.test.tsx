@@ -333,3 +333,187 @@ describe("AI Campaign Writer integration (BE-045)", () => {
     expect(offerBox.value).toMatch(/It's been a while/i);
   });
 });
+
+describe("Campaigns dialog defaults, background refresh, and estimate freshness", () => {
+  it("picks default marketing template by segment and preserves manual owner choice", async () => {
+    await loginAs("owner@demo.in");
+    const origGet = api.get.bind(api);
+    vi.spyOn(api, "get").mockImplementation((path, query) => {
+      if (path === "/templates") {
+        return Promise.resolve([
+          {
+            id: "tpl-bday",
+            name: "birthday_treat",
+            category: "marketing",
+            body: "Happy birthday {{name}}! {{offer}}",
+            variables: ["name", "offer"],
+            status: "approved",
+          },
+          {
+            id: "tpl-miss",
+            name: "we_miss_you",
+            category: "marketing",
+            body: "We miss you {{name}} at {{shop}}! {{offer}}",
+            variables: ["name", "offer"],
+            status: "approved",
+          },
+          {
+            id: "tpl-gen",
+            name: "general_offer",
+            category: "marketing",
+            body: "Hi {{name}}, {{shop}} has an offer: {{offer}}",
+            variables: ["name", "offer"],
+            status: "approved",
+          },
+        ]);
+      }
+      return origGet(path, query);
+    });
+
+    renderPage(<Campaigns />);
+    const newBtn = await screen.findByRole("button", { name: /New campaign/i });
+    await waitFor(() => expect(newBtn).not.toBeDisabled());
+    fireEvent.click(newBtn);
+
+    const select = (await screen.findByLabelText("2. WhatsApp template (Meta-approved)")) as HTMLSelectElement;
+    // Default segment is not_visited_30d -> must pick we_miss_you even though birthday_treat is first in the list
+    await waitFor(() => expect(select.value).toBe("tpl-miss"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Birthday this week/i }));
+    await waitFor(() => expect(select.value).toBe("tpl-bday"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Everyone/i }));
+    await waitFor(() => expect(select.value).toBe("tpl-gen"));
+
+    fireEvent.click(screen.getByRole("button", { name: /Not visited 30\+ days|Not visited in 30/i }));
+    await waitFor(() => expect(select.value).toBe("tpl-miss"));
+
+    // Owner picks a template manually -> subsequent segment changes keep it
+    fireEvent.change(select, { target: { value: "tpl-gen" } });
+    expect(select.value).toBe("tpl-gen");
+
+    fireEvent.click(screen.getByRole("button", { name: /Birthday this week/i }));
+    await waitFor(() => expect(select.value).toBe("tpl-gen"));
+  });
+
+  it("refreshes shop, wallet, and dashboard when a campaign transitions from sending to sent", async () => {
+    await loginAs("owner@demo.in");
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const origGet = api.get.bind(api);
+    let pollCount = 0;
+
+    vi.spyOn(api, "get").mockImplementation((path, query) => {
+      if (path === "/campaigns") {
+        pollCount += 1;
+        const status = pollCount === 1 ? "sending" : "sent";
+        return Promise.resolve({
+          items: [
+            {
+              id: "cmp-live-1",
+              shop_id: "shop-1",
+              name: "Winback",
+              segment_key: "not_visited_30d",
+              template_id: "tpl-1",
+              variables: { offer: "20% off" },
+              scheduled_at: null,
+              status,
+              block_reason: null,
+              recipient_count: status === "sent" ? 7 : 0,
+              estimated_cost_paise: 770,
+              actual_cost_paise: status === "sent" ? 770 : 0,
+              delivered: status === "sent" ? 7 : 0,
+              read: 0,
+              came_back: 0,
+              revenue_paise: 0,
+              created_by: "user-1",
+              sent_at: status === "sent" ? new Date().toISOString() : null,
+              created_at: new Date().toISOString(),
+            },
+          ],
+          page: 1,
+          limit: 10,
+          total: 1,
+          total_pages: 1,
+        });
+      }
+      return origGet(path, query);
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AuthProvider>
+            <Campaigns />
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("sending")).toBeInTheDocument();
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["shop"] });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["wallet"] });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ["dashboard"] });
+
+    // Trigger next poll -> campaign becomes "sent"
+    await qc.refetchQueries({ queryKey: ["campaigns", 1] });
+    expect(await screen.findByText("sent")).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["shop"] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["wallet"] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["dashboard"] });
+    });
+  });
+
+  it("refetches the campaign estimate every time New campaign opens", async () => {
+    await loginAs("owner@demo.in");
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    const origPost = api.post.bind(api);
+    let estimateCalls = 0;
+
+    vi.spyOn(api, "post").mockImplementation((path, body, opts) => {
+      if (path === "/campaigns/estimate") {
+        estimateCalls += 1;
+        return Promise.resolve({
+          count: 10,
+          reachable: 7,
+          excluded: 3,
+          estimated_cost_paise: 770,
+          wallet_balance_paise: estimateCalls === 1 ? 99340 : 98570,
+          quiet_hours: false,
+        });
+      }
+      return origPost(path, body, opts);
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AuthProvider>
+            <Campaigns />
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const newBtn = await screen.findByRole("button", { name: /New campaign/i });
+    await waitFor(() => expect(newBtn).not.toBeDisabled());
+    fireEvent.click(newBtn);
+
+    expect(await screen.findByText("₹993.40")).toBeInTheDocument();
+    expect(estimateCalls).toBe(1);
+
+    // Close dialog then reopen immediately -> must refetch fresh wallet balance despite global staleTime
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByText("New WhatsApp campaign")).not.toBeInTheDocument());
+
+    fireEvent.click(newBtn);
+    expect(await screen.findByText("₹985.70")).toBeInTheDocument();
+    expect(estimateCalls).toBe(2);
+  });
+});
