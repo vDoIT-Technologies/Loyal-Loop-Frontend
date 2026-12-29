@@ -1,5 +1,5 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, USE_MOCKS } from "./client";
 import {
@@ -249,27 +249,37 @@ export const useWallet = (enabled = true) =>
   useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet"), enabled });
 export const useWalletTransactions = (page = 1) =>
   useQuery({ queryKey: qk.walletTxns(page), queryFn: () => paged<WalletTransaction>("/wallet/transactions", page), placeholderData: keepPreviousData });
+export type TopupPhase = "idle" | "opening" | "confirming";
+
 export function useTopup() {
   const qc = useQueryClient();
   const inv = useInvalidate();
-  return useMutation({
+  const [phase, setPhase] = useState<TopupPhase>("idle");
+  const mutation = useMutation({
     mutationFn: async (amount_paise: number): Promise<{ order: TopupOrder; credited: boolean }> => {
-      const parsed = walletTopupPayloadSchema.parse({ amount_paise });
-      const cached = qc.getQueryData<WalletView>(qk.wallet);
-      const beforeBalance =
-        cached?.balance_paise ??
-        (await api.get<WalletView>("/wallet").catch(() => null))?.balance_paise ??
-        0;
-      const order = await api.post<TopupOrder>("/wallet/topup", parsed);
-      await openRazorpayCheckout(order);
-      if (USE_MOCKS) {
-        return { order, credited: true };
+      setPhase("opening");
+      try {
+        const parsed = walletTopupPayloadSchema.parse({ amount_paise });
+        const cached = qc.getQueryData<WalletView>(qk.wallet);
+        const beforeBalance =
+          cached?.balance_paise ??
+          (await api.get<WalletView>("/wallet").catch(() => null))?.balance_paise ??
+          0;
+        const order = await api.post<TopupOrder>("/wallet/topup", parsed);
+        await openRazorpayCheckout(order);
+        setPhase("confirming");
+        if (USE_MOCKS) {
+          return { order, credited: true };
+        }
+        const credited = await waitForTopupCredit(beforeBalance, parsed.amount_paise);
+        return { order, credited };
+      } finally {
+        setPhase("idle");
       }
-      const credited = await waitForTopupCredit(beforeBalance, parsed.amount_paise);
-      return { order, credited };
     },
     onSettled: () => inv(qk.wallet, qk.shop, qk.dashboard),
   });
+  return { ...mutation, phase };
 }
 /**
  * Real mode: loads Razorpay Checkout (test keys) and resolves on success; the wallet is credited by
