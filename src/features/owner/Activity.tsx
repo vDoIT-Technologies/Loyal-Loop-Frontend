@@ -1,21 +1,23 @@
 import { useState } from "react";
-import { ScrollText, MessageSquare } from "lucide-react";
+import { ScrollText, MessageSquare, Eye } from "lucide-react";
 import { useAudit, useMessages } from "@/api/hooks";
-import type { MessageStatus } from "@/api/types";
+import type { AuditLog, MessageStatus } from "@/api/types";
 import { Pagination } from "@/components/ui/pagination";
 import { usePageState } from "@/hooks/usePagination";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { errMsg, isNotImplementedError } from "@/lib/errors";
+import { errMsg } from "@/lib/errors";
 import { formatDate, formatPaise } from "@/lib/utils";
 import { maskPhone } from "@/lib/phone";
 
 const short = (v: unknown) => (v == null ? "—" : JSON.stringify(v).slice(0, 80));
+const prettyJson = (v: unknown) => (v == null ? "—" : JSON.stringify(v, null, 2));
 
 const MSG_STATUS_BADGE: Record<MessageStatus, "success" | "warning" | "destructive" | "secondary"> = {
   sent: "success",
@@ -25,6 +27,12 @@ const MSG_STATUS_BADGE: Record<MessageStatus, "success" | "warning" | "destructi
   skipped: "warning",
   failed: "destructive",
 };
+
+function actionVariant(action: string): "warning" | "secondary" | "outline" {
+  if (action.includes("large_bill")) return "warning";
+  if (action.includes("adjust") || action.includes("reverse")) return "outline";
+  return "secondary";
+}
 
 function maskRecipient(to: string) {
   const value = to.trim();
@@ -40,6 +48,7 @@ export default function Activity() {
   const [tab, setTab] = useState("audit");
   const [auditPage, setAuditPage] = usePageState();
   const [msgPage, setMsgPage] = usePageState();
+  const [selected, setSelected] = useState<AuditLog | null>(null);
   const auditQ = useAudit(auditPage);
   const msgsQ = useMessages(msgPage);
   const audit = auditQ.data?.items;
@@ -60,18 +69,18 @@ export default function Activity() {
               {auditQ.isLoading ? (
                 <Skeleton className="h-60" />
               ) : auditQ.isError ? (
-                isNotImplementedError(auditQ.error) ? (
-                  <EmptyState
-                    icon={<ScrollText />}
-                    title="Audit log API not enabled yet"
-                    hint="Shop actions are recorded in the backend database, and the audit-log endpoint (BE-046) is pending. Live WhatsApp & SMS delivery logs are available in the Message log tab."
-                    action={<Button variant="outline" size="sm" onClick={() => setTab("messages")}>Open Message log</Button>}
-                  />
-                ) : (
-                  <p className="p-4 text-sm text-destructive">{errMsg(auditQ.error)}</p>
-                )
+                <div className="flex items-center justify-between gap-3 p-4 text-sm text-destructive">
+                  <span>{errMsg(auditQ.error)}</span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => auditQ.refetch()}>
+                    Retry
+                  </Button>
+                </div>
               ) : !audit || audit.length === 0 ? (
-                <p className="p-4 text-sm text-muted-foreground">No changes yet. Rule edits, adjustments, staff changes and exports appear here.</p>
+                <EmptyState
+                  icon={<ScrollText />}
+                  title="No activity logged yet"
+                  hint="Rule edits, points adjustments, staff changes, campaigns, and exports appear here."
+                />
               ) : (
                 <Table>
                   <TableHeader>
@@ -81,22 +90,46 @@ export default function Activity() {
                       <TableHead>Action</TableHead>
                       <TableHead>Before</TableHead>
                       <TableHead>After</TableHead>
+                      <TableHead className="w-16" />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {audit.map((a) => (
                       <TableRow key={a.id}>
-                        <TableCell className="text-xs">{formatDate(a.created_at, true)}</TableCell>
-                        <TableCell>{a.user_name}</TableCell>
+                        <TableCell className="text-xs whitespace-nowrap">{formatDate(a.created_at, true)}</TableCell>
+                        <TableCell className="whitespace-nowrap">{a.user_name}</TableCell>
                         <TableCell>
-                          <Badge variant={a.action.includes("large_bill") ? "warning" : "secondary"}>{a.action}</Badge>
+                          <div className="flex flex-col items-start gap-0.5">
+                            <Badge variant={actionVariant(a.action)}>{a.action}</Badge>
+                            <span className="font-mono text-[10px] text-muted-foreground">{a.entity}</span>
+                          </div>
                         </TableCell>
-                        <TableCell className="max-w-48 truncate font-mono text-[11px] text-muted-foreground">{short(a.before)}</TableCell>
-                        <TableCell className="max-w-48 truncate font-mono text-[11px]">{short(a.after)}</TableCell>
+                        <TableCell className="max-w-48 truncate font-mono text-[11px] text-muted-foreground">
+                          {short(a.before)}
+                        </TableCell>
+                        <TableCell className="max-w-48 truncate font-mono text-[11px]">
+                          {short(a.after)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Inspect ${a.action} entry`}
+                            onClick={() => setSelected(a)}
+                          >
+                            <Eye className="size-4" />
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
+              )}
+              {auditQ.data && auditQ.data.total >= 200 && (
+                <p className="px-3 pt-2 text-xs text-muted-foreground">
+                  Showing up to the latest 200 audit log entries for your shop.
+                </p>
               )}
               {auditQ.data && (
                 <Pagination
@@ -119,7 +152,12 @@ export default function Activity() {
               {msgsQ.isLoading ? (
                 <Skeleton className="h-60" />
               ) : msgsQ.isError ? (
-                <p className="p-4 text-sm text-destructive">{errMsg(msgsQ.error)}</p>
+                <div className="flex items-center justify-between gap-3 p-4 text-sm text-destructive">
+                  <span>{errMsg(msgsQ.error)}</span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => msgsQ.refetch()}>
+                    Retry
+                  </Button>
+                </div>
               ) : !msgs || msgs.length === 0 ? (
                 <EmptyState
                   icon={<MessageSquare />}
@@ -174,6 +212,50 @@ export default function Activity() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
+        <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Badge variant={selected ? actionVariant(selected.action) : "secondary"}>{selected?.action}</Badge>
+              <span className="text-base font-semibold">Audit entry details</span>
+            </DialogTitle>
+            <DialogDescription>
+              {selected ? `${selected.user_name} · ${formatDate(selected.created_at, true)}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {selected && (
+            <div className="space-y-3 text-xs">
+              <div className="grid gap-2 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2">
+                <div>
+                  <span className="text-muted-foreground">Entity: </span>
+                  <span className="font-mono font-medium">
+                    {selected.entity} ({selected.entity_id})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">IP: </span>
+                  <span className="font-mono">{selected.ip ?? "—"}</span>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <p className="mb-1 font-semibold text-muted-foreground">Before</p>
+                  <pre className="max-h-60 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-[11px]">
+                    {prettyJson(selected.before)}
+                  </pre>
+                </div>
+                <div>
+                  <p className="mb-1 font-semibold text-muted-foreground">After</p>
+                  <pre className="max-h-60 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-[11px]">
+                    {prettyJson(selected.after)}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
