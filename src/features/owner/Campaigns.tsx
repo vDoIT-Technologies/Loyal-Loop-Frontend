@@ -25,6 +25,7 @@ import {
   type CampaignForm,
   type CampaignStatus,
   type SegmentKey,
+  type WhatsAppTemplate,
 } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
@@ -71,6 +72,23 @@ const toLocalDatetimeInput = (d: Date) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+const DEFAULT_TEMPLATE_BY_SEGMENT: Partial<Record<SegmentKey, string>> = {
+  not_visited_30d: "we_miss_you",
+  birthday_this_week: "birthday_treat",
+};
+
+function pickDefaultTemplate(marketing: WhatsAppTemplate[], segment: SegmentKey): WhatsAppTemplate | undefined {
+  const preferredName = DEFAULT_TEMPLATE_BY_SEGMENT[segment] ?? "general_offer";
+  const approved = marketing.filter((t) => t.status === "approved");
+  return (
+    approved.find((t) => t.name === preferredName) ??
+    approved.find((t) => t.name === "general_offer") ??
+    approved[0] ??
+    marketing.find((t) => t.name === preferredName) ??
+    marketing[0]
+  );
+}
+
 function NewCampaign({ onClose }: { onClose: () => void }) {
   const segs = useSegments();
   const tpls = useTemplates();
@@ -97,7 +115,11 @@ function NewCampaign({ onClose }: { onClose: () => void }) {
   const est = useQuery({
     queryKey: ["estimate", segment],
     queryFn: () => estimateCampaign(segment as SegmentKey),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
+
+  const [templatePickedByUser, setTemplatePickedByUser] = useState(false);
 
   const [ai, setAi] = useState<{ loading: boolean; items: string[]; error: string | null }>({
     loading: false,
@@ -126,11 +148,15 @@ function NewCampaign({ onClose }: { onClose: () => void }) {
   }, [schedule, scheduledAtRaw]);
 
   useEffect(() => {
-    if (marketing.length > 0 && !marketing.some((t) => t.id === templateId)) {
-      const firstApproved = marketing.find((t) => t.status === "approved") ?? marketing[0];
-      if (firstApproved) f.setValue("template_id", firstApproved.id, { shouldValidate: true });
+    if (marketing.length === 0) return;
+    const currentApproved = marketing.some((t) => t.id === templateId && t.status === "approved");
+    if (templatePickedByUser && currentApproved) return;
+
+    const preferred = pickDefaultTemplate(marketing, segment as SegmentKey);
+    if (preferred && preferred.id !== templateId) {
+      f.setValue("template_id", preferred.id, { shouldValidate: true });
     }
-  }, [marketing, templateId, f]);
+  }, [marketing, segment, templateId, templatePickedByUser, f]);
 
   useEffect(() => {
     const s = segs.data?.find((x) => x.key === segment);
@@ -250,7 +276,12 @@ function NewCampaign({ onClose }: { onClose: () => void }) {
                 <p className="text-xs text-destructive">No marketing templates configured.</p>
               ) : (
                 <>
-                  <NativeSelect id="campaign-template" {...f.register("template_id")}>
+                  <NativeSelect
+                    id="campaign-template"
+                    {...f.register("template_id", {
+                      onChange: () => setTemplatePickedByUser(true),
+                    })}
+                  >
                     {marketing.map((t) => (
                       <option key={t.id} value={t.id} disabled={t.status !== "approved"}>
                         {t.name}
