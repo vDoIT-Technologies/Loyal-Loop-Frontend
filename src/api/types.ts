@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import { toE164 } from "@/lib/phone";
-import { istToday } from "@/lib/utils";
+import { istToday, rupeesToPaise } from "@/lib/utils";
 import type {
   AuditLogRow, CampaignRow, CustomerRow, InvoiceRow, LoyaltyRuleRow, MembershipRow, MessageLogRow, OutletRow, PaymentOrderRow, PlanRow,
   PlatformPricingRow, PointsLedgerRow, RedemptionRow, RewardRow, SegmentKey, ShopRow, SubscriptionRow, UserRole, UserRow,
@@ -237,6 +237,78 @@ export const updateTemplateStatusSchema = z.object({
   status: templateStatusSchema,
 });
 export type UpdateTemplateStatusForm = z.input<typeof updateTemplateStatusSchema>;
+
+export const adminUpdateShopSchema = z
+  .object({
+    status: z.enum(["active", "suspended"]).optional(),
+    ai_enabled: z.boolean().optional(),
+  })
+  .refine((v) => v.status !== undefined || v.ai_enabled !== undefined, "Send status or ai_enabled");
+export type AdminUpdateShopInput = z.infer<typeof adminUpdateShopSchema>;
+
+const nonNegativeRupees = z
+  .string()
+  .trim()
+  .refine((v) => {
+    const p = rupeesToPaise(v);
+    return Number.isInteger(p) && p >= 0 && p <= 100_000_00;
+  }, "Enter a valid amount in ₹ (e.g. 0.20 or 299)");
+
+export const adminMessagePricingFormSchema = z.object({
+  utility_rupees: nonNegativeRupees,
+  marketing_rupees: nonNegativeRupees,
+  authentication_rupees: nonNegativeRupees,
+});
+export type AdminMessagePricingForm = z.input<typeof adminMessagePricingFormSchema>;
+
+export const adminPlanFormRowSchema = z.object({
+  code: z.enum(["basic", "growth", "multi_outlet"]),
+  name: z.string().trim().min(1, "Plan name is required"),
+  price_rupees: nonNegativeRupees,
+  max_outlets: z.coerce
+    .number({ error: "Enter a whole number" })
+    .int("Max outlets must be a whole number")
+    .min(1, "At least 1 outlet is required"),
+  active: z.boolean(),
+});
+
+export const adminPlansFormSchema = z.object({
+  plans: z.array(adminPlanFormRowSchema).min(1, "At least one plan is required"),
+});
+export type AdminPlansForm = z.input<typeof adminPlansFormSchema>;
+
+const hasAnyDefinedField = (obj: Record<string, unknown>) =>
+  Object.values(obj).some((value) => value !== undefined);
+
+export const adminUpdatePricingPayloadSchema = z
+  .object({
+    pricing: z
+      .object({
+        utility_paise: z.number().int().min(0).optional(),
+        marketing_paise: z.number().int().min(0).optional(),
+        authentication_paise: z.number().int().min(0).optional(),
+      })
+      .optional(),
+    plans: z
+      .array(
+        z.object({
+          code: z.enum(["basic", "growth", "multi_outlet"]),
+          name: z.string().trim().min(1).optional(),
+          price_paise: z.number().int().min(0).optional(),
+          max_outlets: z.number().int().min(1).optional(),
+          features: z.array(z.string()).optional(),
+          active: z.boolean().optional(),
+        }),
+      )
+      .optional(),
+  })
+  .refine(
+    (body) =>
+      hasAnyDefinedField(body.pricing ?? {}) ||
+      (body.plans ?? []).some(({ code: _code, ...fields }) => hasAnyDefinedField(fields)),
+    "Send at least one price or plan field to change",
+  );
+export type AdminUpdatePricingPayload = z.infer<typeof adminUpdatePricingPayloadSchema>;
 
 export const campaignSchema = z.object({
   name: z.string().min(2),

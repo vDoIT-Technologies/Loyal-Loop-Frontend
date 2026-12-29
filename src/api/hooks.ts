@@ -3,9 +3,11 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api, USE_MOCKS } from "./client";
 import {
   ApiError,
+  adminUpdatePricingPayloadSchema,
+  adminUpdateShopSchema,
   updateConsentSchema,
   updateTemplateStatusSchema,
-  type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
+  type AdminUpdatePricingPayload, type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
   type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
   type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
   type SegmentKey, type Session, type Shop, type SignupInput, type SubscriptionCheckout, type SubscriptionView,
@@ -283,12 +285,20 @@ export const useAdminShops = (page = 1) =>
   useQuery({ queryKey: qk.adminShops(page), queryFn: () => paged<AdminShop>("/admin/shops", page), placeholderData: keepPreviousData });
 export function useAdminUpdateShop() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: ({ id, ...b }: { id: string; status?: Shop["status"]; ai_enabled?: boolean }) => api.patch<Shop>(`/admin/shops/${id}`, b), onSuccess: () => inv(["admin-shops"], ["admin-stats"]) });
+  return useMutation({
+    mutationFn: ({ id, ...b }: { id: string; status?: "active" | "suspended"; ai_enabled?: boolean }) =>
+      api.patch<Shop>(`/admin/shops/${id}`, adminUpdateShopSchema.parse(b)),
+    onSuccess: () => inv(["admin-shops"], ["admin-stats"], qk.shop, ["audit"]),
+  });
 }
 export const useAdminPricing = () => useQuery({ queryKey: qk.adminPricing, queryFn: () => api.get<{ pricing: PlatformPricing; plans: Plan[] }>("/admin/pricing") });
 export function useSaveAdminPricing() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (b: { pricing?: object; plans?: Plan[] }) => api.put("/admin/pricing", b), onSuccess: () => inv(qk.adminPricing, qk.plans) });
+  return useMutation({
+    mutationFn: (b: AdminUpdatePricingPayload) =>
+      api.put<{ pricing: PlatformPricing; plans: Plan[] }>("/admin/pricing", adminUpdatePricingPayloadSchema.parse(b)),
+    onSuccess: () => inv(qk.adminPricing, qk.plans, qk.wallet, ["audit"]),
+  });
 }
 export function useSetTemplateStatus() {
   const inv = useInvalidate();
