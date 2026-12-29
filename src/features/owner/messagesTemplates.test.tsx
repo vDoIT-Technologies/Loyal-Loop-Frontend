@@ -60,23 +60,27 @@ describe("template schemas", () => {
   });
 });
 
-describe("Activity Message log & 501 Audit handling", () => {
-  it("shows 501 notice on Audit tab and switches cleanly to live Message log", async () => {
+describe("Activity Audit & Message log error recovery", () => {
+  it("shows error with Retry on Audit tab and switches cleanly to live Message log", async () => {
     await loginAs("owner@demo.in");
     const origGet = api.get.bind(api);
+    let fail = true;
     vi.spyOn(api, "get").mockImplementation((path, query) => {
-      if (path === "/audit-logs") {
-        return Promise.reject(new ApiError(501, "not_implemented", "Not built yet (BE-046 in the task sheet)"));
+      if (fail && path === "/audit-logs") {
+        return Promise.reject(new ApiError(500, "internal", "Unable to load audit logs"));
       }
       return origGet(path, query);
     });
 
     renderPage(<Activity />);
 
-    const openMsgsBtn = await screen.findByRole("button", { name: "Open Message log" });
-    expect(screen.getByText(/Audit log API not enabled yet/i)).toBeInTheDocument();
+    expect(await screen.findByText("Unable to load audit logs")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No activity logged yet")).toBeInTheDocument();
 
-    fireEvent.click(openMsgsBtn);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Message log" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Message log" }));
     await waitFor(() => expect(screen.getAllByText(/whatsapp/i).length).toBeGreaterThan(0));
   });
 
