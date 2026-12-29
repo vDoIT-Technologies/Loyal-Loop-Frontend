@@ -1,5 +1,6 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ChatReply, ChatRequest } from "@/features/owner/chat/types";
 import { api } from "./client";
 import {
   ApiError,
@@ -179,6 +180,7 @@ export function useRetryCampaign() {
   return useMutation({ mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`), onSuccess: () => inv(["campaigns"], qk.wallet, ["messages"]) });
 }
 export const aiWrite = (segment_key: SegmentKey, goal: string) => api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", { segment_key, goal });
+export const askChat = (body: ChatRequest) => api.post<ChatReply>("/ai/chat", body);
 
 // ---------------- wallet & subscription
 export const useWallet = () => useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet") });

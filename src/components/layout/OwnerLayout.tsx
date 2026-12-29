@@ -1,8 +1,9 @@
 import { Suspense, useState } from "react";
 import { NavLink, Outlet, Link } from "react-router";
 import {
-  LayoutDashboard, Users, Megaphone, Gift, UserCog, Wallet, CreditCard, ScrollText, QrCode, Settings, ReceiptIndianRupee, LogOut, Menu, X, ShieldAlert,
+  LayoutDashboard, Users, Megaphone, Gift, UserCog, Wallet, CreditCard, ScrollText, QrCode, Settings, ReceiptIndianRupee, LogOut, Menu, X, ShieldAlert, Sparkles,
 } from "lucide-react";
+import { AskPanel } from "@/features/owner/chat/AskPanel";
 import { useAuth } from "@/auth/AuthProvider";
 import { useShop } from "@/api/hooks";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +29,7 @@ export default function OwnerLayout() {
   const { user, signOut } = useAuth();
   const { data: shop, error: shopError } = useShop();
   const [open, setOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
   const trialDays = shop?.status === "trial" ? Math.max(0, Math.ceil((+new Date(shop.trial_ends_at) - Date.now()) / 86_400_000)) : null;
   const suspended = isSuspendedError(shopError) || shop?.status === "suspended";
   const noShop = isForbiddenError(shopError);
@@ -69,7 +71,12 @@ export default function OwnerLayout() {
           {shop && <Badge variant="secondary" className="capitalize">{shop.plan.replace("_", "-")}</Badge>}
           {trialDays !== null && <Badge variant="warning">Trial · {trialDays} days left</Badge>}
           {suspended && <Badge variant="destructive">Suspended</Badge>}
-          <Link to="/app/wallet" className="ml-auto flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-sm font-semibold">
+          {!suspended && !noShop && (
+            <Button variant="outline" size="sm" className="ml-auto" onClick={() => setAskOpen(true)}>
+              <Sparkles className="text-primary" /> <span className="hidden sm:inline">Ask LoyalLoop</span><span className="sm:hidden">Ask</span>
+            </Button>
+          )}
+          <Link to="/app/wallet" className={cn("flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-sm font-semibold", (suspended || noShop) && "ml-auto")}>
             <Wallet className="size-3.5 text-primary" /> {shop ? formatPaise(shop.wallet_balance_paise, { decimals: true }) : "—"}
           </Link>
         </header>
@@ -90,6 +97,7 @@ export default function OwnerLayout() {
           )}
         </main>
       </div>
+      <AskPanel open={askOpen} onClose={() => setAskOpen(false)} aiEnabled={!!shop?.ai_enabled} />
     </div>
   );
 }
