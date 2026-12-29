@@ -8,6 +8,7 @@ import {
   adminUpdateShopSchema,
   aiWriterInputSchema,
   auditLogsQuerySchema,
+  devInboundPayloadSchema,
   estimateCampaignSchema,
   updateConsentSchema,
   updateTemplateStatusSchema,
@@ -19,6 +20,7 @@ import {
   type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WhatsAppTemplate, type Membership,
 } from "./types";
 import { openCheckout } from "@/lib/razorpay";
+import { toE164 } from "@/lib/phone";
 
 export const qk = {
   health: ["health"] as const,
@@ -387,13 +389,33 @@ export function useSetTemplateStatus() {
   });
 }
 
-// ---------------- dev tools (ConsoleProvider inbox etc.)
+// ---------------- dev tools (BE-054)
 export type InboxMessage = MessageLog & { shop_name: string };
-export const useDevInbox = () => useQuery({ queryKey: qk.inbox, queryFn: () => api.get<InboxMessage[]>("/dev/inbox"), refetchInterval: (q) => (q.state.error ? false : 2000), retry: false });
+export type DevInboundResult = { ok: true; action: "stop" | "ignored"; opted_out: number | null };
+export type DevExpireResult = { ok?: true; expired_entries: number };
+export type DevBirthdayResult = { ok?: true; birthday_bonuses: number };
+
+export const useDevInbox = () =>
+  useQuery({
+    queryKey: qk.inbox,
+    queryFn: () => api.get<InboxMessage[]>("/dev/inbox"),
+    refetchInterval: (q) => (q.state.error ? false : 2000),
+    retry: false,
+  });
+
 export const devApi = {
-  /** Simulates Meta's inbound-message webhook (a customer replying on WhatsApp). */
-  inbound: (from: string, text: string) => api.post<{ opted_out?: number }>("/webhooks/whatsapp", { type: "message", event_id: "evt_in_" + Date.now(), from, text }),
-  expire: () => api.post<{ expired_entries: number }>("/dev/jobs/expire-points"),
-  birthdays: () => api.post<{ birthday_bonuses: number }>("/dev/jobs/birthdays"),
-  reset: () => api.post("/dev/reset"),
+  /** Simulates an inbound WhatsApp customer reply via POST /dev/inbound (BE-054). */
+  inbound: (input: { from: string; text: string; shop_id?: string }) => {
+    const normalizedFrom = toE164(input.from) ?? input.from.trim();
+    const trimmedShopId = input.shop_id?.trim() || undefined;
+    const payload = devInboundPayloadSchema.parse({
+      from: normalizedFrom,
+      text: input.text,
+      ...(trimmedShopId ? { shop_id: trimmedShopId } : {}),
+    });
+    return api.post<DevInboundResult>("/dev/inbound", payload);
+  },
+  expire: () => api.post<DevExpireResult>("/dev/jobs/expire-points"),
+  birthdays: () => api.post<DevBirthdayResult>("/dev/jobs/birthdays"),
+  reset: () => api.post<{ ok: boolean }>("/dev/reset"),
 };
