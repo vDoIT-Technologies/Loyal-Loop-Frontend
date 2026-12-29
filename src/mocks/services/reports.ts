@@ -69,15 +69,16 @@ export function updateWeeklySummarySubscription(c: Ctx): WeeklySummarySubscripti
     fail(400, "validation_failed", "subscribed must be true or false");
   }
   const u = t().users.find((x) => x.id === c.claims!.sub) ?? fail(404, "not_found", "User not found");
+  const subscribed = Boolean(c.body.subscribed);
   const before = { weekly_summary_subscribed: u!.weekly_summary_subscribed !== false };
-  u!.weekly_summary_subscribed = c.body.subscribed;
+  u!.weekly_summary_subscribed = subscribed;
   audit(
     c,
-    c.body.subscribed ? "weekly_summary.subscribe" : "weekly_summary.unsubscribe",
+    subscribed ? "weekly_summary.subscribe" : "weekly_summary.unsubscribe",
     "user",
     u!.id,
     before,
-    { weekly_summary_subscribed: u!.weekly_summary_subscribed },
+    { weekly_summary_subscribed: subscribed },
   );
-  return { ok: true, subscribed: u!.weekly_summary_subscribed };
+  return { ok: true, subscribed };
 }
