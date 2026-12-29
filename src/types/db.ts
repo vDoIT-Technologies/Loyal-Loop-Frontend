@@ -93,7 +93,7 @@ export interface InvoiceRow {
   razorpay_payment_id: string | null; pdf_key: string | null; created_at: string;
 }
 export interface AuditLogRow {
-  id: number; shop_id: string | null; user_id: string | null; user_name: string; action: string; entity: string; entity_id: string;
+  id: string | number; shop_id: string | null; user_id: string | null; user_name: string; action: string; entity: string; entity_id: string;
   before: unknown; after: unknown; ip: string | null; request_id: string | null; created_at: string;
 }
 

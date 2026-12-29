@@ -60,23 +60,27 @@ describe("template schemas", () => {
   });
 });
 
-describe("Activity Message log & 501 Audit handling", () => {
-  it("shows 501 notice on Audit tab and switches cleanly to live Message log", async () => {
+describe("Activity Audit & Message log error recovery", () => {
+  it("shows error with Retry on Audit tab and switches cleanly to live Message log", async () => {
     await loginAs("owner@demo.in");
     const origGet = api.get.bind(api);
+    let fail = true;
     vi.spyOn(api, "get").mockImplementation((path, query) => {
-      if (path === "/audit-logs") {
-        return Promise.reject(new ApiError(501, "not_implemented", "Not built yet (BE-046 in the task sheet)"));
+      if (fail && path === "/audit-logs") {
+        return Promise.reject(new ApiError(500, "internal", "Unable to load audit logs"));
       }
       return origGet(path, query);
     });
 
     renderPage(<Activity />);
 
-    const openMsgsBtn = await screen.findByRole("button", { name: "Open Message log" });
-    expect(screen.getByText(/Audit log API not enabled yet/i)).toBeInTheDocument();
+    expect(await screen.findByText("Unable to load audit logs")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No activity logged yet")).toBeInTheDocument();
 
-    fireEvent.click(openMsgsBtn);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Message log" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Message log" }));
     await waitFor(() => expect(screen.getAllByText(/whatsapp/i).length).toBeGreaterThan(0));
   });
 
@@ -121,24 +125,28 @@ describe("AdminTemplates integration", () => {
   });
 });
 
-describe("Campaigns Owner Templates & 501 handling", () => {
-  it("shows 501 campaigns notice, disables New campaign, and renders only marketing templates", async () => {
+describe("Campaigns Owner Templates & Error handling", () => {
+  it("shows Retry on GET /campaigns failure and renders only marketing templates", async () => {
     await loginAs("owner@demo.in");
     const origGet = api.get.bind(api);
+    let fail = true;
     vi.spyOn(api, "get").mockImplementation((path, query) => {
-      if (path === "/campaigns") {
-        return Promise.reject(new ApiError(501, "not_implemented", "Not built yet (BE-043 in the task sheet)"));
+      if (fail && path === "/campaigns") {
+        return Promise.reject(new ApiError(500, "internal", "Could not load campaigns"));
       }
       return origGet(path, query);
     });
 
     renderPage(<Campaigns />);
 
-    expect(await screen.findByText("Campaigns API not enabled yet")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load campaigns")).toBeInTheDocument();
     expect(await screen.findByText("we_miss_you")).toBeInTheDocument();
     expect(screen.queryByText("points_earned")).not.toBeInTheDocument();
     expect(screen.queryByText("login_otp")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New campaign/i })).toBeDisabled();
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Win-back: 20% off")).toBeInTheDocument();
   });
 
   it("opens New campaign and auto-selects a real marketing template UUID when campaigns API is available", async () => {

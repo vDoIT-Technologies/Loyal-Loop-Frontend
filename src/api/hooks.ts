@@ -1,10 +1,14 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
+import { useEffect, useRef } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, USE_MOCKS } from "./client";
 import {
   ApiError,
   adminUpdatePricingPayloadSchema,
   adminUpdateShopSchema,
+  aiWriterInputSchema,
+  auditLogsQuerySchema,
+  estimateCampaignSchema,
   updateConsentSchema,
   updateTemplateStatusSchema,
   type AdminUpdatePricingPayload, type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
@@ -163,24 +167,66 @@ export const redemptionApi = {
 };
 
 // ---------------- campaigns
-export const useSegments = () => useQuery({ queryKey: qk.segments, queryFn: () => api.get<Segment[]>("/segments") });
+export const useSegments = (enabled = true) =>
+  useQuery({ queryKey: qk.segments, queryFn: () => api.get<Segment[]>("/segments"), enabled });
 export const useTemplates = () => useQuery({ queryKey: qk.templates, queryFn: () => api.get<WhatsAppTemplate[]>("/templates") });
-export const useCampaigns = (page = 1) =>
-  useQuery({ queryKey: qk.campaigns(page), queryFn: () => paged<Campaign>("/campaigns", page), placeholderData: keepPreviousData });
+export const useCampaigns = (page = 1) => {
+  const qc = useQueryClient();
+  const prevStatusesRef = useRef<Map<string, Campaign["status"]>>(new Map());
+  const query = useQuery({
+    queryKey: qk.campaigns(page),
+    queryFn: () => paged<Campaign>("/campaigns", page),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => (q.state.data?.items?.some((c) => c.status === "sending") ? 2000 : false),
+  });
+
+  useEffect(() => {
+    if (query.isPlaceholderData || !query.data?.items) return;
+    const prev = prevStatusesRef.current;
+    const finished = query.data.items.some(
+      (c) => prev.get(c.id) === "sending" && c.status !== "sending",
+    );
+    for (const c of query.data.items) {
+      prev.set(c.id, c.status);
+    }
+    if (finished) {
+      void Promise.all([
+        qc.invalidateQueries({ queryKey: qk.shop }),
+        qc.invalidateQueries({ queryKey: qk.wallet }),
+        qc.invalidateQueries({ queryKey: qk.dashboard }),
+        qc.invalidateQueries({ queryKey: qk.segments }),
+        qc.invalidateQueries({ queryKey: ["messages"] }),
+        qc.invalidateQueries({ queryKey: ["estimate"] }),
+      ]);
+    }
+  }, [query.data, query.isPlaceholderData, qc]);
+
+  return query;
+};
 export const estimateCampaign = (segment_key: SegmentKey) =>
-  api.post<{ count: number; reachable: number; excluded: number; estimated_cost_paise: number; wallet_balance_paise: number; quiet_hours: boolean }>("/campaigns/estimate", { segment_key });
+  api.post<{ count: number; reachable: number; excluded: number; estimated_cost_paise: number; wallet_balance_paise: number; quiet_hours: boolean }>(
+    "/campaigns/estimate",
+    estimateCampaignSchema.parse({ segment_key }),
+  );
 export function useCreateCampaign() {
   const inv = useInvalidate();
   return useMutation({
-    mutationFn: (b: { name: string; segment_key: SegmentKey; template_id: string; offer: string; scheduled_at?: string }) => api.post<Campaign>("/campaigns", b),
-    onSuccess: () => inv(["campaigns"], qk.wallet, qk.segments, qk.dashboard, ["messages"]),
+    mutationFn: (b: { name: string; segment_key: SegmentKey; template_id: string; offer: string; scheduled_at?: string }) =>
+      api.post<Campaign>("/campaigns", { ...b, name: b.name.trim(), offer: b.offer.trim() }),
+    onSuccess: () => inv(["campaigns"], qk.shop, qk.wallet, qk.segments, qk.dashboard, ["messages"], ["audit"], ["estimate"]),
   });
 }
 export function useRetryCampaign() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`), onSuccess: () => inv(["campaigns"], qk.wallet, ["messages"]) });
+  return useMutation({
+    mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`),
+    onSuccess: () => inv(["campaigns"], qk.shop, qk.wallet, qk.dashboard, qk.segments, ["messages"], ["estimate"]),
+  });
 }
-export const aiWrite = (segment_key: SegmentKey, goal: string) => api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", { segment_key, goal });
+export const aiWrite = (segment_key: SegmentKey, goal?: string) => {
+  const parsed = aiWriterInputSchema.parse({ segment_key, goal: goal?.trim() || undefined });
+  return api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", parsed);
+};
 
 // ---------------- wallet & subscription
 export const useWallet = () => useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet") });
@@ -254,8 +300,14 @@ export const useInvoicePdf = () =>
 
 // ---------------- reports
 export const useDashboard = () => useQuery({ queryKey: qk.dashboard, queryFn: () => api.get<DashboardStats>("/reports/dashboard") });
-export const useAudit = (page = 1) =>
-  useQuery({ queryKey: qk.audit(page), queryFn: () => paged<AuditLog>("/audit-logs", page), placeholderData: keepPreviousData });
+export const useAudit = (page = 1, limit = PAGE_LIMIT) => {
+  const q = auditLogsQuerySchema.parse({ page, limit });
+  return useQuery({
+    queryKey: qk.audit(q.page),
+    queryFn: () => api.get<Paginated<AuditLog>>("/audit-logs", { page: q.page, limit: q.limit }),
+    placeholderData: keepPreviousData,
+  });
+};
 export const useMessages = (page = 1) =>
   useQuery({ queryKey: qk.messages(page), queryFn: () => paged<MessageLog>("/messages", page), placeholderData: keepPreviousData });
 export const exportMembersCsv = () => api.get<string>("/reports/members.csv");
