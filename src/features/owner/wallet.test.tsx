@@ -5,6 +5,7 @@ import { Toaster, toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, setAccessToken } from "@/api/client";
 import type { Session } from "@/api/types";
+import { walletTopupFormSchema } from "@/api/types";
 import { AuthProvider } from "@/auth/AuthProvider";
 import OwnerLayout from "@/components/layout/OwnerLayout";
 import { SEED } from "@/mocks/db/seed";
@@ -82,6 +83,15 @@ describe("Wallet validation & low-balance indicator", () => {
     fireEvent.change(input, { target: { value: "100.123" } });
     fireEvent.blur(input);
     expect(await screen.findByText("Enter a valid amount in ₹ (e.g. 500 or 500.50)")).toBeInTheDocument();
+
+    // Above ₹5,00,000 rejected cleanly
+    expect(walletTopupFormSchema.safeParse({ amount: "500000" }).success).toBe(true);
+    fireEvent.change(input, { target: { value: "500000.01" } });
+    fireEvent.blur(input);
+    expect(await screen.findByText("Maximum top-up is ₹5,00,000")).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(postSpy).not.toHaveBeenCalledWith("/wallet/topup", expect.anything()));
 
     // Empty rejected cleanly
     fireEvent.change(input, { target: { value: "   " } });
