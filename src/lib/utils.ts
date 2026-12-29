@@ -36,6 +36,12 @@ export function istToday(): string {
   return new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 }
 
+/** True during 21:00–09:00 Asia/Kolkata (IST) quiet hours. */
+export function isQuietHoursIst(date = new Date()): boolean {
+  const istHour = new Date(date.getTime() + 330 * 60_000).getUTCHours();
+  return istHour >= 21 || istHour < 9;
+}
+
 export function uuid() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()

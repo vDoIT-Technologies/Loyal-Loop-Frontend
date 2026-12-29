@@ -310,15 +310,74 @@ export const adminUpdatePricingPayloadSchema = z
   );
 export type AdminUpdatePricingPayload = z.infer<typeof adminUpdatePricingPayloadSchema>;
 
-export const campaignSchema = z.object({
-  name: z.string().min(2),
-  segment_key: z.enum(["all", "not_visited_30d", "birthday_this_week", "top_customers", "new_this_month", "points_expiring"]),
-  template_id: z.string().min(1),
-  offer: z.string().min(2, "Describe the offer"),
-  schedule: z.enum(["now", "later"]),
-  scheduled_at: z.string().optional(),
+export const SEGMENT_KEYS = [
+  "all",
+  "not_visited_30d",
+  "birthday_this_week",
+  "top_customers",
+  "new_this_month",
+  "points_expiring",
+] as const;
+
+export const MAX_CAMPAIGN_SCHEDULE_DAYS = 30;
+export const AI_GOAL_MAX_LENGTH = 300;
+
+export const estimateCampaignSchema = z.object({
+  segment_key: z.enum(SEGMENT_KEYS),
 });
-export type CampaignForm = z.infer<typeof campaignSchema>;
+
+export const aiWriterInputSchema = z.object({
+  segment_key: z.enum(SEGMENT_KEYS),
+  goal: z.string().trim().max(AI_GOAL_MAX_LENGTH, "Goal must be at most 300 characters").optional(),
+});
+
+export const campaignSchema = z
+  .object({
+    name: z.string().trim().min(2, "Campaign name must be at least 2 characters"),
+    segment_key: z.enum(SEGMENT_KEYS),
+    template_id: z.string().trim().min(1, "Pick an approved marketing template"),
+    offer: z.string().trim().min(2, "Describe the offer (at least 2 characters)"),
+    schedule: z.enum(["now", "later"]),
+    scheduled_at: z.string().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.schedule !== "later") return;
+    const raw = v.scheduled_at?.trim() ?? "";
+    if (!raw) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: "Pick a date and time to schedule",
+      });
+      return;
+    }
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: "Enter a valid date and time",
+      });
+      return;
+    }
+    const diffMs = dt.getTime() - Date.now();
+    if (diffMs <= 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: "Scheduled time must be in the future",
+      });
+      return;
+    }
+    if (diffMs > MAX_CAMPAIGN_SCHEDULE_DAYS * 24 * 60 * 60 * 1000) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: `Scheduled time can be at most ${MAX_CAMPAIGN_SCHEDULE_DAYS} days ahead`,
+      });
+    }
+  });
+export type CampaignForm = z.input<typeof campaignSchema>;
 
 export const joinSchema = z.object({
   phone,
