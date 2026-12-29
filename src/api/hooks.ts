@@ -5,6 +5,8 @@ import {
   ApiError,
   adminUpdatePricingPayloadSchema,
   adminUpdateShopSchema,
+  aiWriterInputSchema,
+  estimateCampaignSchema,
   updateConsentSchema,
   updateTemplateStatusSchema,
   type AdminUpdatePricingPayload, type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
@@ -163,24 +165,40 @@ export const redemptionApi = {
 };
 
 // ---------------- campaigns
-export const useSegments = () => useQuery({ queryKey: qk.segments, queryFn: () => api.get<Segment[]>("/segments") });
+export const useSegments = (enabled = true) =>
+  useQuery({ queryKey: qk.segments, queryFn: () => api.get<Segment[]>("/segments"), enabled });
 export const useTemplates = () => useQuery({ queryKey: qk.templates, queryFn: () => api.get<WhatsAppTemplate[]>("/templates") });
 export const useCampaigns = (page = 1) =>
-  useQuery({ queryKey: qk.campaigns(page), queryFn: () => paged<Campaign>("/campaigns", page), placeholderData: keepPreviousData });
+  useQuery({
+    queryKey: qk.campaigns(page),
+    queryFn: () => paged<Campaign>("/campaigns", page),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => (q.state.data?.items?.some((c) => c.status === "sending") ? 2000 : false),
+  });
 export const estimateCampaign = (segment_key: SegmentKey) =>
-  api.post<{ count: number; reachable: number; excluded: number; estimated_cost_paise: number; wallet_balance_paise: number; quiet_hours: boolean }>("/campaigns/estimate", { segment_key });
+  api.post<{ count: number; reachable: number; excluded: number; estimated_cost_paise: number; wallet_balance_paise: number; quiet_hours: boolean }>(
+    "/campaigns/estimate",
+    estimateCampaignSchema.parse({ segment_key }),
+  );
 export function useCreateCampaign() {
   const inv = useInvalidate();
   return useMutation({
-    mutationFn: (b: { name: string; segment_key: SegmentKey; template_id: string; offer: string; scheduled_at?: string }) => api.post<Campaign>("/campaigns", b),
-    onSuccess: () => inv(["campaigns"], qk.wallet, qk.segments, qk.dashboard, ["messages"]),
+    mutationFn: (b: { name: string; segment_key: SegmentKey; template_id: string; offer: string; scheduled_at?: string }) =>
+      api.post<Campaign>("/campaigns", { ...b, name: b.name.trim(), offer: b.offer.trim() }),
+    onSuccess: () => inv(["campaigns"], qk.wallet, qk.segments, qk.dashboard, ["messages"], ["audit"]),
   });
 }
 export function useRetryCampaign() {
   const inv = useInvalidate();
-  return useMutation({ mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`), onSuccess: () => inv(["campaigns"], qk.wallet, ["messages"]) });
+  return useMutation({
+    mutationFn: (id: string) => api.post<Campaign>(`/campaigns/${id}/retry`),
+    onSuccess: () => inv(["campaigns"], qk.wallet, qk.dashboard, qk.segments, ["messages"]),
+  });
 }
-export const aiWrite = (segment_key: SegmentKey, goal: string) => api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", { segment_key, goal });
+export const aiWrite = (segment_key: SegmentKey, goal?: string) => {
+  const parsed = aiWriterInputSchema.parse({ segment_key, goal: goal?.trim() || undefined });
+  return api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", parsed);
+};
 
 // ---------------- wallet & subscription
 export const useWallet = () => useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet") });

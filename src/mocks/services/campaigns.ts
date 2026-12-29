@@ -110,18 +110,41 @@ export function list(c: Ctx) {
 export function create(c: Ctx) {
   const s = shopOf(c); const tb = t();
   if (s.plan === "basic") fail(402, "plan_limit", "Campaigns are on Growth and Multi-outlet plans");
-  if (!SEGMENTS[c.body.segment_key as SegmentKey]) fail(400, "bad_segment", "Unknown segment");
-  const tpl = tb.whatsapp_templates.find((x) => x.id === c.body.template_id) ?? fail(400, "bad_template", "Unknown template");
-  if (tpl!.category !== "marketing") fail(422, "bad_template", "Campaigns use marketing templates");
-  if (tpl!.status !== "approved") fail(422, "template_not_approved", "Template not approved by WhatsApp yet");
+  const name = String(c.body.name ?? "").trim();
+  if (name.length < 2) fail(400, "validation_failed", "Campaign name is required");
+  if (!SEGMENTS[c.body.segment_key as SegmentKey]) fail(400, "validation_failed", "Unknown segment");
+  const offer = String(c.body.offer ?? "").trim();
+  if (offer.length < 2) fail(400, "validation_failed", "Describe the offer");
+  const tpl = tb.whatsapp_templates.find((x) => x.id === c.body.template_id) ?? fail(404, "not_found", "Template not found");
+  if (tpl!.category !== "marketing") fail(422, "validation_failed", "Only marketing templates can be used for campaigns");
+  if (tpl!.status !== "approved") fail(422, "validation_failed", "Template is not approved");
+
+  let requestedScheduledAt: string | null = null;
+  if (c.body.scheduled_at !== undefined && c.body.scheduled_at !== null && String(c.body.scheduled_at).trim() !== "") {
+    const ms = Date.parse(String(c.body.scheduled_at));
+    if (Number.isNaN(ms)) fail(400, "validation_failed", "scheduled_at is not a valid date");
+    if (ms <= Date.now()) fail(400, "validation_failed", "scheduled_at must be in the future");
+    if (ms - Date.now() > 30 * DAY) fail(400, "validation_failed", "scheduled_at is at most 30 days ahead");
+    requestedScheduledAt = new Date(ms).toISOString();
+  }
+
   const cmp: CampaignRow = {
-    id: uuid(), shop_id: s.id, name: String(c.body.name ?? "").trim() || "Campaign", segment_key: c.body.segment_key, template_id: tpl!.id,
-    variables: { offer: String(c.body.offer ?? "") }, scheduled_at: c.body.scheduled_at ?? null, status: "draft", block_reason: null,
+    id: uuid(), shop_id: s.id, name, segment_key: c.body.segment_key, template_id: tpl!.id,
+    variables: { offer }, scheduled_at: requestedScheduledAt, status: "draft", block_reason: null,
     recipient_count: 0, estimated_cost_paise: 0, actual_cost_paise: 0, delivered: 0, read: 0, came_back: 0, revenue_paise: 0,
     created_by: c.claims!.sub, sent_at: null, created_at: nowIso(),
   };
   tb.campaigns.push(cmp);
-  if (cmp.scheduled_at && Date.parse(cmp.scheduled_at) > Date.now()) cmp.status = "scheduled";
+  if (cmp.scheduled_at) {
+    if (isQuietHour(new Date(cmp.scheduled_at))) {
+      const targetIst = new Date(Date.parse(cmp.scheduled_at) + 330 * 60_000);
+      targetIst.setUTCHours(9, 0, 0, 0);
+      if (targetIst.getTime() <= Date.parse(cmp.scheduled_at) + 330 * 60_000) targetIst.setUTCDate(targetIst.getUTCDate() + 1);
+      cmp.scheduled_at = new Date(targetIst.getTime() - 330 * 60_000).toISOString();
+      cmp.block_reason = "Quiet hours: rescheduled for 09:00 IST";
+    }
+    cmp.status = "scheduled";
+  }
   else if (isQuietHour()) { cmp.status = "scheduled"; cmp.scheduled_at = next9amIst(); cmp.block_reason = "Quiet hours (9 PM – 9 AM): auto-scheduled for 9 AM"; }
   else run(s, cmp);
   audit(c, "campaign.create", "campaign", cmp.id, null, { name: cmp.name, status: cmp.status, recipient_count: cmp.recipient_count });
@@ -140,6 +163,7 @@ export function retry(c: Ctx) {
 export function aiWriter(c: Ctx) {
   const s = shopOf(c);
   if (!s.ai_enabled) fail(403, "feature_disabled", "AI writer is switched off for this shop");
+  if (c.body.goal !== undefined && String(c.body.goal).trim().length > 300) fail(400, "validation_failed", "Goal must be at most 300 characters");
   const monthAgo = new Date(Date.now() - 30 * DAY).toISOString();
   const used = t().audit_logs.filter((a) => a.shop_id === s.id && a.action === "ai.generate" && a.created_at > monthAgo).length;
   if (used >= 100) fail(429, "ai_monthly_cap", "Monthly AI limit reached");
