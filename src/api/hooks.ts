@@ -13,11 +13,12 @@ import {
   updateConsentSchema,
   updateTemplateStatusSchema,
   walletTopupPayloadSchema,
+  weeklySummarySubscriptionSchema,
   type AdminUpdatePricingPayload, type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
   type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
   type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
   type SegmentKey, type Session, type Shop, type SignupInput, type SubscriptionCheckout, type SubscriptionView,
-  type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WhatsAppTemplate, type Membership,
+  type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WeeklySummarySubscriptionView, type WhatsAppTemplate, type Membership,
 } from "./types";
 import { openCheckout } from "@/lib/razorpay";
 import { toE164 } from "@/lib/phone";
@@ -39,6 +40,7 @@ export const qk = {
   subscription: ["subscription"] as const,
   plans: ["plans"] as const,
   dashboard: ["dashboard"] as const,
+  weeklySummary: ["weekly-summary-subscription"] as const,
   audit: (page = 1) => ["audit", page] as const,
   messages: (page = 1) => ["messages", page] as const,
   inbox: ["dev-inbox"] as const,
@@ -337,6 +339,28 @@ export const useAudit = (page = 1, limit = PAGE_LIMIT) => {
 export const useMessages = (page = 1) =>
   useQuery({ queryKey: qk.messages(page), queryFn: () => paged<MessageLog>("/messages", page), placeholderData: keepPreviousData });
 export const exportMembersCsv = () => api.get<string>("/reports/members.csv");
+export function useExportMembersCsv() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: () => exportMembersCsv(),
+    onSuccess: () => inv(["audit"]),
+  });
+}
+export const useWeeklySummarySubscription = () =>
+  useQuery({
+    queryKey: qk.weeklySummary,
+    queryFn: () => api.get<WeeklySummarySubscriptionView>("/reports/weekly-summary/subscription"),
+  });
+export function useUpdateWeeklySummarySubscription() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (subscribed: boolean) => {
+      const payload = weeklySummarySubscriptionSchema.parse({ subscribed });
+      return api.patch<WeeklySummarySubscriptionView>("/reports/weekly-summary/subscription", payload);
+    },
+    onSuccess: () => inv(qk.weeklySummary, ["audit"]),
+  });
+}
 
 // ---------------- customer
 export const usePublicShop = (slug: string) =>

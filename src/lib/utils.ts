@@ -47,3 +47,11 @@ export function uuid() {
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
+
+/** Triggers a client-side file download from a text payload (e.g. streamed CSV). */
+export function downloadTextFile(filename: string, text: string, mimeType = "text/csv;charset=utf-8") {
+  const url = URL.createObjectURL(new Blob([text], { type: mimeType }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  a.click();
+  URL.revokeObjectURL(url);
+}
