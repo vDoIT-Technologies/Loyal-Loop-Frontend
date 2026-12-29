@@ -6,6 +6,7 @@ import {
   adminUpdatePricingPayloadSchema,
   adminUpdateShopSchema,
   aiWriterInputSchema,
+  auditLogsQuerySchema,
   estimateCampaignSchema,
   updateConsentSchema,
   updateTemplateStatusSchema,
@@ -272,8 +273,14 @@ export const useInvoicePdf = () =>
 
 // ---------------- reports
 export const useDashboard = () => useQuery({ queryKey: qk.dashboard, queryFn: () => api.get<DashboardStats>("/reports/dashboard") });
-export const useAudit = (page = 1) =>
-  useQuery({ queryKey: qk.audit(page), queryFn: () => paged<AuditLog>("/audit-logs", page), placeholderData: keepPreviousData });
+export const useAudit = (page = 1, limit = PAGE_LIMIT) => {
+  const q = auditLogsQuerySchema.parse({ page, limit });
+  return useQuery({
+    queryKey: qk.audit(q.page),
+    queryFn: () => api.get<Paginated<AuditLog>>("/audit-logs", { page: q.page, limit: q.limit }),
+    placeholderData: keepPreviousData,
+  });
+};
 export const useMessages = (page = 1) =>
   useQuery({ queryKey: qk.messages(page), queryFn: () => paged<MessageLog>("/messages", page), placeholderData: keepPreviousData });
 export const exportMembersCsv = () => api.get<string>("/reports/members.csv");
