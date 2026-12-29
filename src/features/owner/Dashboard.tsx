@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Users, Repeat, Coins, Gift, Wallet, Download, CheckCircle2, Circle, ReceiptIndianRupee } from "lucide-react";
+import { Users, Repeat, Coins, Gift, Wallet, Download, CheckCircle2, Circle, ReceiptIndianRupee, AlertTriangle } from "lucide-react";
 import { exportMembersCsv, useDashboard, useMembers, useRewards, useStaff, useWallet } from "@/api/hooks";
 import { PageHeader, Stat } from "@/components/layout/Brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -45,6 +45,7 @@ function SetupChecklist() {
 
 export default function Dashboard() {
   const { data: d, isLoading } = useDashboard();
+  const wallet = useWallet();
   const onExport = async () => { try { download("loyalloop-members.csv", await exportMembersCsv()); } catch (e) { toastError(e); } };
 
   return (
@@ -64,7 +65,28 @@ export default function Dashboard() {
             <Stat label="Repeat rate" value={`${Math.round(d.repeat_rate * 100)}%`} hint="Members with 2+ visits" icon={<Repeat />} />
             <Stat label="Points issued" value={d.points_issued_30d.toLocaleString("en-IN")} hint={`on ${formatPaise(d.revenue_30d_paise)} billed`} icon={<Coins />} />
             <Stat label="Points redeemed" value={d.points_redeemed_30d.toLocaleString("en-IN")} hint={d.points_issued_30d ? `${Math.round((d.points_redeemed_30d / d.points_issued_30d) * 100)}% of issued` : "—"} icon={<Gift />} />
-            <Stat label="Wallet" value={formatPaise(d.wallet_balance_paise)} hint={<Link to="/app/wallet" className="text-primary">Top up →</Link>} icon={<Wallet />} />
+            <Stat
+              label="Wallet"
+              value={formatPaise(d.wallet_balance_paise)}
+              hint={
+                wallet.data?.low_balance ? (
+                  <Link to="/app/wallet" className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline">
+                    Low balance · Top up →
+                  </Link>
+                ) : (
+                  <Link to="/app/wallet" className="text-primary">
+                    Top up →
+                  </Link>
+                )
+              }
+              icon={
+                wallet.data?.low_balance ? (
+                  <AlertTriangle className="text-amber-600" aria-hidden="true" />
+                ) : (
+                  <Wallet />
+                )
+              }
+            />
           </div>
 
           <div className="mt-6 grid gap-4 lg:grid-cols-3">
