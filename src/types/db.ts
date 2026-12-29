@@ -34,7 +34,7 @@ export interface ShopRow {
 export interface OutletRow { id: string; shop_id: string; name: string; address: string; created_at: string }
 export interface UserRow {
   id: string; shop_id: string | null; outlet_id: string | null; name: string; email: string; password_hash: string | null; google_sub: string | null;
-  role: UserRole; active: boolean; invite_token_hash: string | null; invite_expires_at: string | null; last_login_at: string | null; created_at: string;
+  role: UserRole; active: boolean; weekly_summary_subscribed?: boolean; invite_token_hash: string | null; invite_expires_at: string | null; last_login_at: string | null; created_at: string;
 }
 export interface RefreshTokenRow {
   id: string; user_id: string; token_hash: string; family_id: string; expires_at: string; revoked_at: string | null; ip: string | null; user_agent: string | null; created_at: string;

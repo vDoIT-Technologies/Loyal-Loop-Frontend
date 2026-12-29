@@ -183,6 +183,8 @@ r.post("/webhooks/whatsapp", "public", (c) => {
 // ── reports & logs ──
 r.get("/reports/dashboard", [...OWNER], reports.dashboard);
 r.get("/reports/members.csv", [...OWNER], reports.membersCsv);
+r.get("/reports/weekly-summary/subscription", [...OWNER], reports.getWeeklySummarySubscription);
+r.patch("/reports/weekly-summary/subscription", [...OWNER], reports.updateWeeklySummarySubscription);
 r.get("/audit-logs", [...OWNER], (c) => {
   const shopId = shopOf(c).id;
   const rows = t()
