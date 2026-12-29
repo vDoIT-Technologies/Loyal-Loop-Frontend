@@ -114,7 +114,7 @@ export function create(c: Ctx) {
   if (name.length < 2) fail(400, "validation_failed", "Campaign name is required");
   if (!SEGMENTS[c.body.segment_key as SegmentKey]) fail(400, "validation_failed", "Unknown segment");
   const offer = String(c.body.offer ?? "").trim();
-  if (offer.length < 2) fail(400, "validation_failed", "Describe the offer");
+  if (!offer) fail(400, "validation_failed", "Describe the offer");
   const tpl = tb.whatsapp_templates.find((x) => x.id === c.body.template_id) ?? fail(404, "not_found", "Template not found");
   if (tpl!.category !== "marketing") fail(422, "validation_failed", "Only marketing templates can be used for campaigns");
   if (tpl!.status !== "approved") fail(422, "validation_failed", "Template is not approved");
