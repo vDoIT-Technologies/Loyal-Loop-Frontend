@@ -42,7 +42,7 @@ function Root() {
       <Suspense fallback={<div className="grid h-dvh place-items-center text-sm text-muted-foreground">Loading…</div>}>
         <Outlet />
       </Suspense>
-      {USE_MOCKS && <Suspense><DevDock /></Suspense>}
+      {(USE_MOCKS || import.meta.env.DEV) && <Suspense><DevDock /></Suspense>}
     </AuthProvider>
   );
 }

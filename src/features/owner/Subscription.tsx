@@ -16,7 +16,9 @@ import { useClientPagination } from "@/hooks/usePagination";
 import type { SubscriptionStatus, SubscriptionView } from "@/api/types";
 
 const STATUS_TEXT: Record<SubscriptionStatus, (v: SubscriptionView) => string> = {
-  trialing: (v) => `Free trial until ${formatDate(v.trial_ends_at)}`,
+  trialing: (v) => v.shop_status === "past_due"
+    ? `Your free trial ended on ${formatDate(v.trial_ends_at)}. Choose a plan to continue.`
+    : `Free trial until ${formatDate(v.trial_ends_at)}`,
   active: (v) => `Renews ${formatDate(v.subscription.current_period_end)} · Razorpay subscription`,
   past_due: () => "Payment failed — we'll retry. Update your payment method in Razorpay.",
   halted: () => "Subscription halted after failed retries. Choose a plan to reactivate.",

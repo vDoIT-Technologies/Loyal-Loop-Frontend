@@ -81,3 +81,10 @@ it("downloads an invoice through its signed link", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /PDF/ }));
   await waitFor(() => expect(window.location.hash).toBe("#signed-pdf"));
 });
+
+it("tells a shop whose trial has ended to choose a plan", async () => {
+  view.shop_status = "past_due";
+  renderPage();
+  expect(await screen.findByText(/Your free trial ended on .* Choose a plan to continue\./)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Subscribe to Basic" })).toBeEnabled();
+});

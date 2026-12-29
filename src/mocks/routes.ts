@@ -136,6 +136,34 @@ r.get("/plans", "public", () => t().plans.filter((p) => p.active));
 r.get("/subscription", [...OWNER], billing.subscription);
 r.post("/subscription/change", [...OWNER], billing.changePlan);
 
+/** Shared mock WhatsApp STOP opt-out helper reused by /webhooks/whatsapp and /dev/inbound (BE-054). */
+function applyMockInboundStop(from: string, text: unknown, shopId?: string | null) {
+  const tb = t();
+  if (String(text ?? "").trim().toUpperCase() !== "STOP") {
+    return { ok: true as const, action: "ignored" as const, opted_out: null };
+  }
+  if (shopId) {
+    const shop = tb.shops.find((s) => s.id === shopId);
+    if (!shop) fail(404, "not_found", "Shop not found");
+  }
+  const cust = tb.customers.find((x) => x.phone_e164 === from);
+  if (!cust) {
+    return { ok: true as const, action: "stop" as const, opted_out: 0 };
+  }
+  const now = nowIso();
+  const ms = tb.memberships.filter(
+    (m) =>
+      m.customer_id === cust.id &&
+      (!shopId || m.shop_id === shopId) &&
+      (m.whatsapp_opt_in || !m.opted_out_at),
+  );
+  ms.forEach((m) => {
+    m.whatsapp_opt_in = false;
+    m.opted_out_at = now;
+  });
+  return { ok: true as const, action: "stop" as const, opted_out: ms.length };
+}
+
 /** POST /webhooks/whatsapp — Meta status updates (by provider_message_id) and inbound replies ("STOP" opts out). */
 r.post("/webhooks/whatsapp", "public", (c) => {
   const tb = t(); const eventId = String(c.body.event_id ?? "");
@@ -147,18 +175,16 @@ r.post("/webhooks/whatsapp", "public", (c) => {
     const m = tb.message_logs.find((x) => x.provider_message_id === c.body.provider_message_id) ?? fail(404, "not_found", "Unknown message");
     m!.status = c.body.status; m!.updated_at = nowIso(); return { ok: true };
   }
-  const cust = tb.customers.find((x) => x.phone_e164 === c.body.from) ?? fail(404, "not_found", "Unknown number");
-  if (String(c.body.text ?? "").trim().toUpperCase() === "STOP") {
-    const ms = tb.memberships.filter((m) => m.customer_id === cust!.id && (!c.body.shop_id || m.shop_id === c.body.shop_id));
-    ms.forEach((m) => { m.whatsapp_opt_in = false; m.opted_out_at = nowIso(); });
-    return { opted_out: ms.length };
-  }
-  return { ignored: true };
+  t().customers.find((x) => x.phone_e164 === c.body.from) ?? fail(404, "not_found", "Unknown number");
+  const res = applyMockInboundStop(String(c.body.from), c.body.text, c.body.shop_id ?? null);
+  return res.action === "stop" ? { opted_out: res.opted_out } : { ignored: true };
 });
 
 // ── reports & logs ──
 r.get("/reports/dashboard", [...OWNER], reports.dashboard);
 r.get("/reports/members.csv", [...OWNER], reports.membersCsv);
+r.get("/reports/weekly-summary/subscription", [...OWNER], reports.getWeeklySummarySubscription);
+r.patch("/reports/weekly-summary/subscription", [...OWNER], reports.updateWeeklySummarySubscription);
 r.get("/audit-logs", [...OWNER], (c) => {
   const shopId = shopOf(c).id;
   const rows = t()
@@ -305,12 +331,22 @@ r.patch("/admin/templates/:id", [...ADMIN], (c) => {
   tpl!.status = c.body.status as TemplateStatus; tpl!.updated_at = nowIso(); return tpl;
 });
 
-// ── dev tools (mock only: what the worker / Meta would trigger) ──
+// ── dev tools (BE-054) ──
 r.get("/dev/inbox", "public", () => {
   const tb = t();
-  return [...tb.message_logs].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100)
+  return [...tb.message_logs]
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+    .slice(0, 100)
     .map((m) => ({ ...m, shop_name: tb.shops.find((s) => s.id === m.shop_id)?.name ?? "LoyalLoop" }));
 });
-r.post("/dev/jobs/expire-points", "public", points.runExpiryJob);
-r.post("/dev/jobs/birthdays", "public", points.runBirthdayJob);
+r.post("/dev/inbound", "public", (c) => {
+  const from = String(c.body?.from ?? "").trim();
+  const text = String(c.body?.text ?? "");
+  const shopId = c.body?.shop_id ? String(c.body.shop_id).trim() : null;
+  if (!/^\+\d{10,15}$/.test(from)) fail(400, "validation_failed", "Phone must be in E.164 format (e.g. +919876543210)");
+  if (!text.trim()) fail(400, "validation_failed", "Message text is required");
+  return applyMockInboundStop(from, text, shopId);
+});
+r.post("/dev/jobs/expire-points", "public", () => ({ ok: true, ...points.runExpiryJob() }));
+r.post("/dev/jobs/birthdays", "public", () => ({ ok: true, ...points.runBirthdayJob() }));
 r.post("/dev/reset", "public", () => { resetDb(); return { ok: true }; });

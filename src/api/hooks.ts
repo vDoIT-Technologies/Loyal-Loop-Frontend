@@ -1,5 +1,5 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, USE_MOCKS } from "./client";
 import {
@@ -8,16 +8,20 @@ import {
   adminUpdateShopSchema,
   aiWriterInputSchema,
   auditLogsQuerySchema,
+  devInboundPayloadSchema,
   estimateCampaignSchema,
   updateConsentSchema,
   updateTemplateStatusSchema,
+  walletTopupPayloadSchema,
+  weeklySummarySubscriptionSchema,
   type AdminUpdatePricingPayload, type AuditLog, type Campaign, type CustomerMembershipView, type DashboardStats, type EarnInput, type EarnResult,
   type LoyaltyRule, type LoyaltyRuleInput, type MemberRow, type MessageLog, type Outlet, type Paginated, type Plan,
   type PlanCode, type PlatformPricing, type PointsLedger, type PublicShop, type Reward, type Role, type Segment,
   type SegmentKey, type Session, type Shop, type SignupInput, type SubscriptionCheckout, type SubscriptionView,
-  type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WhatsAppTemplate, type Membership,
+  type TemplateStatus, type TopupOrder, type User, type WalletTransaction, type WalletView, type WeeklySummarySubscriptionView, type WhatsAppTemplate, type Membership,
 } from "./types";
 import { openCheckout } from "@/lib/razorpay";
+import { toE164 } from "@/lib/phone";
 
 export const qk = {
   health: ["health"] as const,
@@ -36,6 +40,7 @@ export const qk = {
   subscription: ["subscription"] as const,
   plans: ["plans"] as const,
   dashboard: ["dashboard"] as const,
+  weeklySummary: ["weekly-summary-subscription"] as const,
   audit: (page = 1) => ["audit", page] as const,
   messages: (page = 1) => ["messages", page] as const,
   inbox: ["dev-inbox"] as const,
@@ -228,20 +233,53 @@ export const aiWrite = (segment_key: SegmentKey, goal?: string) => {
   return api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", parsed);
 };
 
+const TOPUP_CHECKS = 15;
+const TOPUP_INTERVAL_MS = 2000;
+async function waitForTopupCredit(beforeBalance: number, addedPaise: number) {
+  for (let i = 0; i < TOPUP_CHECKS; i++) {
+    const view = await api.get<WalletView>("/wallet").catch(() => null);
+    if (view && view.balance_paise >= beforeBalance + addedPaise) return true;
+    await new Promise((resolve) => setTimeout(resolve, TOPUP_INTERVAL_MS));
+  }
+  return false;
+}
+
 // ---------------- wallet & subscription
-export const useWallet = () => useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet") });
+export const useWallet = (enabled = true) =>
+  useQuery({ queryKey: qk.wallet, queryFn: () => api.get<WalletView>("/wallet"), enabled });
 export const useWalletTransactions = (page = 1) =>
   useQuery({ queryKey: qk.walletTxns(page), queryFn: () => paged<WalletTransaction>("/wallet/transactions", page), placeholderData: keepPreviousData });
+export type TopupPhase = "idle" | "opening" | "confirming";
+
 export function useTopup() {
+  const qc = useQueryClient();
   const inv = useInvalidate();
-  return useMutation({
-    mutationFn: async (amount_paise: number) => {
-      const order = await api.post<TopupOrder>("/wallet/topup", { amount_paise });
-      await openRazorpayCheckout(order);
-      return order;
+  const [phase, setPhase] = useState<TopupPhase>("idle");
+  const mutation = useMutation({
+    mutationFn: async (amount_paise: number): Promise<{ order: TopupOrder; credited: boolean }> => {
+      setPhase("opening");
+      try {
+        const parsed = walletTopupPayloadSchema.parse({ amount_paise });
+        const cached = qc.getQueryData<WalletView>(qk.wallet);
+        const beforeBalance =
+          cached?.balance_paise ??
+          (await api.get<WalletView>("/wallet").catch(() => null))?.balance_paise ??
+          0;
+        const order = await api.post<TopupOrder>("/wallet/topup", parsed);
+        await openRazorpayCheckout(order);
+        setPhase("confirming");
+        if (USE_MOCKS) {
+          return { order, credited: true };
+        }
+        const credited = await waitForTopupCredit(beforeBalance, parsed.amount_paise);
+        return { order, credited };
+      } finally {
+        setPhase("idle");
+      }
     },
-    onSuccess: () => inv(qk.wallet, qk.dashboard),
+    onSettled: () => inv(qk.wallet, qk.shop, qk.dashboard),
   });
+  return { ...mutation, phase };
 }
 /**
  * Real mode: loads Razorpay Checkout (test keys) and resolves on success; the wallet is credited by
@@ -311,6 +349,28 @@ export const useAudit = (page = 1, limit = PAGE_LIMIT) => {
 export const useMessages = (page = 1) =>
   useQuery({ queryKey: qk.messages(page), queryFn: () => paged<MessageLog>("/messages", page), placeholderData: keepPreviousData });
 export const exportMembersCsv = () => api.get<string>("/reports/members.csv");
+export function useExportMembersCsv() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: () => exportMembersCsv(),
+    onSuccess: () => inv(["audit"]),
+  });
+}
+export const useWeeklySummarySubscription = () =>
+  useQuery({
+    queryKey: qk.weeklySummary,
+    queryFn: () => api.get<WeeklySummarySubscriptionView>("/reports/weekly-summary/subscription"),
+  });
+export function useUpdateWeeklySummarySubscription() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (subscribed: boolean) => {
+      const payload = weeklySummarySubscriptionSchema.parse({ subscribed });
+      return api.patch<WeeklySummarySubscriptionView>("/reports/weekly-summary/subscription", payload);
+    },
+    onSuccess: () => inv(qk.weeklySummary, ["audit"]),
+  });
+}
 
 // ---------------- customer
 export const usePublicShop = (slug: string) =>
@@ -363,13 +423,33 @@ export function useSetTemplateStatus() {
   });
 }
 
-// ---------------- dev tools (ConsoleProvider inbox etc.)
+// ---------------- dev tools (BE-054)
 export type InboxMessage = MessageLog & { shop_name: string };
-export const useDevInbox = () => useQuery({ queryKey: qk.inbox, queryFn: () => api.get<InboxMessage[]>("/dev/inbox"), refetchInterval: (q) => (q.state.error ? false : 2000), retry: false });
+export type DevInboundResult = { ok: true; action: "stop" | "ignored"; opted_out: number | null };
+export type DevExpireResult = { ok?: true; expired_entries: number };
+export type DevBirthdayResult = { ok?: true; birthday_bonuses: number };
+
+export const useDevInbox = () =>
+  useQuery({
+    queryKey: qk.inbox,
+    queryFn: () => api.get<InboxMessage[]>("/dev/inbox"),
+    refetchInterval: (q) => (q.state.error ? false : 2000),
+    retry: false,
+  });
+
 export const devApi = {
-  /** Simulates Meta's inbound-message webhook (a customer replying on WhatsApp). */
-  inbound: (from: string, text: string) => api.post<{ opted_out?: number }>("/webhooks/whatsapp", { type: "message", event_id: "evt_in_" + Date.now(), from, text }),
-  expire: () => api.post<{ expired_entries: number }>("/dev/jobs/expire-points"),
-  birthdays: () => api.post<{ birthday_bonuses: number }>("/dev/jobs/birthdays"),
-  reset: () => api.post("/dev/reset"),
+  /** Simulates an inbound WhatsApp customer reply via POST /dev/inbound (BE-054). */
+  inbound: (input: { from: string; text: string; shop_id?: string }) => {
+    const normalizedFrom = toE164(input.from) ?? input.from.trim();
+    const trimmedShopId = input.shop_id?.trim() || undefined;
+    const payload = devInboundPayloadSchema.parse({
+      from: normalizedFrom,
+      text: input.text,
+      ...(trimmedShopId ? { shop_id: trimmedShopId } : {}),
+    });
+    return api.post<DevInboundResult>("/dev/inbound", payload);
+  },
+  expire: () => api.post<DevExpireResult>("/dev/jobs/expire-points"),
+  birthdays: () => api.post<DevBirthdayResult>("/dev/jobs/birthdays"),
+  reset: () => api.post<{ ok: boolean }>("/dev/reset"),
 };
