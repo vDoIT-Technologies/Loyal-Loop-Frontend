@@ -81,6 +81,7 @@ export interface CustomerMembershipView {
 
 export interface WalletView { balance_paise: number; pricing: PlatformPricing } // transactions: GET /wallet/transactions (paged)
 export interface SubscriptionView { subscription: Subscription; plan: Plan; shop_status: ShopRow["status"]; trial_ends_at: string; invoices: Invoice[]; outlets: number }
+export interface SubscriptionCheckout { subscription_id: string; short_url: string; key_id: string; plan: Plan["code"]; quantity: number; amount_paise: number; gst_paise: number; total_paise: number; currency: "INR"; status: "pending" }
 export interface TopupOrder { order_id: string; razorpay_order_id: string; amount_paise: number; currency: "INR"; key_id: string }
 
 export interface EarnResult { ledger: PointsLedger; membership: MemberRow; enrolled: boolean; message_id: string | null; duplicate: boolean }
