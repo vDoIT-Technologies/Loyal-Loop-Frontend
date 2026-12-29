@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Sparkles, Upload, Trash2 } from "lucide-react";
+import { Sparkles, Upload, Trash2, Mail } from "lucide-react";
 import { toast } from "sonner";
-import { useShop, useUpdateShop, useUploadLogo } from "@/api/hooks";
+import {
+  useShop,
+  useUpdateShop,
+  useUpdateWeeklySummarySubscription,
+  useUploadLogo,
+  useWeeklySummarySubscription,
+} from "@/api/hooks";
 import { shopSettingsSchema, type ShopSettingsForm } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,11 +26,15 @@ export default function Settings() {
   const { data: shop } = useShop();
   const upd = useUpdateShop();
   const uploadLogo = useUploadLogo();
+  const weeklyQ = useWeeklySummarySubscription();
+  const updateWeekly = useUpdateWeeklySummarySubscription();
   const [logoErr, setLogoErr] = useState<string | null>(null);
 
   const f = useForm<ShopSettingsForm>({
     resolver: zodResolver(shopSettingsSchema),
     defaultValues: { name: "", category: "cafe", state: "Karnataka", gst_number: "" },
+    mode: "onBlur",
+    reValidateMode: "onChange",
   });
   const e = f.formState.errors;
 
@@ -141,17 +151,79 @@ export default function Settings() {
             )}
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader><CardTitle className="flex items-center gap-2"><Sparkles className="size-4 text-[var(--gold)]" /> AI campaign writer</CardTitle><CardDescription>Optional. Drafts offer text for a segment; you always edit and approve. Everything works with this off.</CardDescription></CardHeader>
-          <CardContent className="flex items-center justify-between">
-            <span className="text-sm">{shop?.ai_enabled ? "Enabled" : "Disabled"} · monthly cap per shop</span>
-            <Switch
-              checked={!!shop?.ai_enabled}
-              disabled={!shop || upd.isPending}
-              onCheckedChange={(v) => upd.mutate({ ai_enabled: v }, { onSuccess: () => toast.success(v ? "AI writer on" : "AI writer off"), onError: toastError })}
-            />
-          </CardContent>
-        </Card>
+        <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Sparkles className="size-4 text-[var(--gold)]" aria-hidden="true" /> AI campaign writer
+              </CardTitle>
+              <CardDescription>
+                Optional. Drafts offer text for a segment; you always edit and approve. Everything works with this off.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex items-center justify-between gap-3">
+              <label htmlFor="ai-writer-switch" className="text-sm">
+                {shop?.ai_enabled ? "Enabled" : "Disabled"} · monthly cap per shop
+              </label>
+              <Switch
+                id="ai-writer-switch"
+                checked={!!shop?.ai_enabled}
+                disabled={!shop || upd.isPending}
+                onCheckedChange={(v) =>
+                  upd.mutate(
+                    { ai_enabled: v },
+                    { onSuccess: () => toast.success(v ? "AI writer on" : "AI writer off"), onError: toastError },
+                  )
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Mail className="size-4 text-primary" aria-hidden="true" /> Weekly summary email
+              </CardTitle>
+              <CardDescription>
+                Sent every Monday at 09:00 IST with your past week&apos;s visits, points, best campaign, and wallet balance.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {weeklyQ.isLoading ? (
+                <Skeleton className="h-9" />
+              ) : weeklyQ.isError ? (
+                <div className="flex items-center justify-between gap-2 text-sm text-destructive">
+                  <span>{errMsg(weeklyQ.error)}</span>
+                  <Button type="button" size="sm" variant="outline" onClick={() => weeklyQ.refetch()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <label htmlFor="weekly-summary-switch" className="text-sm">
+                    {weeklyQ.data?.subscribed
+                      ? "Subscribed · Monday morning summary on"
+                      : "Unsubscribed · no Monday emails"}
+                  </label>
+                  <Switch
+                    id="weekly-summary-switch"
+                    checked={Boolean(weeklyQ.data?.subscribed)}
+                    disabled={!weeklyQ.data || updateWeekly.isPending}
+                    onCheckedChange={(v) =>
+                      updateWeekly.mutate(v, {
+                        onSuccess: (res) =>
+                          toast.success(
+                            res.subscribed ? "Weekly summary emails turned on" : "Weekly summary emails turned off",
+                          ),
+                        onError: toastError,
+                      })
+                    }
+                  />
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       </div>
     </>
   );

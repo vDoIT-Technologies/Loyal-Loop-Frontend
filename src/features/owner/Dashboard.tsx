@@ -1,21 +1,16 @@
 import { Link } from "react-router";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Users, Repeat, Coins, Gift, Wallet, Download, CheckCircle2, Circle, ReceiptIndianRupee } from "lucide-react";
-import { exportMembersCsv, useDashboard, useMembers, useRewards, useStaff, useWallet } from "@/api/hooks";
+import { Users, Repeat, Coins, Gift, Wallet, Download, CheckCircle2, Circle, ReceiptIndianRupee, AlertTriangle, Lock } from "lucide-react";
+import { useDashboard, useExportMembersCsv, useMembers, useRewards, useShop, useStaff, useWallet } from "@/api/hooks";
 import { PageHeader, Stat } from "@/components/layout/Brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatPaise } from "@/lib/utils";
+import { downloadTextFile, formatPaise } from "@/lib/utils";
 import { maskPhone } from "@/lib/phone";
-import { toastError } from "@/lib/errors";
-
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  const a = Object.assign(document.createElement("a"), { href: url, download: name });
-  a.click(); URL.revokeObjectURL(url);
-}
+import { errMsg, toastError } from "@/lib/errors";
+import { toast } from "sonner";
 
 function SetupChecklist() {
   const rewards = useRewards(); const staff = useStaff(); const wallet = useWallet(); const members = useMembers();
@@ -44,18 +39,58 @@ function SetupChecklist() {
 }
 
 export default function Dashboard() {
-  const { data: d, isLoading } = useDashboard();
-  const onExport = async () => { try { download("loyalloop-members.csv", await exportMembersCsv()); } catch (e) { toastError(e); } };
+  const { data: d, isLoading, isError, error, refetch } = useDashboard();
+  const { data: shop } = useShop();
+  const wallet = useWallet();
+  const exportCsv = useExportMembersCsv();
+  const csvLocked = shop?.plan === "basic";
+  const onExport = () => {
+    exportCsv.mutate(undefined, {
+      onSuccess: (csv) => {
+        downloadTextFile(`loyalloop-members-${shop?.slug ?? "export"}.csv`, csv);
+        toast.success("Members CSV exported");
+      },
+      onError: toastError,
+    });
+  };
 
   return (
     <>
       <PageHeader title="Dashboard" description="Last 30 days"
         actions={<>
-          <Button variant="outline" onClick={onExport}><Download /> Export CSV</Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={exportCsv.isPending || csvLocked}
+            title={csvLocked ? "CSV export requires Growth or Multi-outlet plan" : "Download members CSV"}
+            onClick={onExport}
+          >
+            {csvLocked ? <Lock aria-hidden="true" /> : <Download aria-hidden="true" />}
+            {exportCsv.isPending ? "Exporting…" : csvLocked ? "Export CSV (Growth+)" : "Export CSV"}
+          </Button>
           <Button asChild><Link to="/staff"><ReceiptIndianRupee /> Add points</Link></Button>
         </>} />
       <SetupChecklist />
-      {isLoading || !d ? (
+      {csvLocked && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
+          <span>CSV member export is available on the Growth and Multi-outlet plans.</span>
+          <Link to="/app/subscription" className="font-semibold text-primary hover:underline">
+            Upgrade plan →
+          </Link>
+        </div>
+      )}
+      {isLoading ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>
+      ) : isError ? (
+        <Card>
+          <CardContent className="flex items-center justify-between gap-3 py-6 text-sm text-destructive">
+            <span>{errMsg(error)}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      ) : !d ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>
       ) : (
         <>
@@ -64,7 +99,28 @@ export default function Dashboard() {
             <Stat label="Repeat rate" value={`${Math.round(d.repeat_rate * 100)}%`} hint="Members with 2+ visits" icon={<Repeat />} />
             <Stat label="Points issued" value={d.points_issued_30d.toLocaleString("en-IN")} hint={`on ${formatPaise(d.revenue_30d_paise)} billed`} icon={<Coins />} />
             <Stat label="Points redeemed" value={d.points_redeemed_30d.toLocaleString("en-IN")} hint={d.points_issued_30d ? `${Math.round((d.points_redeemed_30d / d.points_issued_30d) * 100)}% of issued` : "—"} icon={<Gift />} />
-            <Stat label="Wallet" value={formatPaise(d.wallet_balance_paise)} hint={<Link to="/app/wallet" className="text-primary">Top up →</Link>} icon={<Wallet />} />
+            <Stat
+              label="Wallet"
+              value={formatPaise(d.wallet_balance_paise)}
+              hint={
+                wallet.data?.low_balance ? (
+                  <Link to="/app/wallet" className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline">
+                    Low balance · Top up →
+                  </Link>
+                ) : (
+                  <Link to="/app/wallet" className="text-primary">
+                    Top up →
+                  </Link>
+                )
+              }
+              icon={
+                wallet.data?.low_balance ? (
+                  <AlertTriangle className="text-amber-600" aria-hidden="true" />
+                ) : (
+                  <Wallet />
+                )
+              }
+            />
           </div>
 
           <div className="mt-6 grid gap-4 lg:grid-cols-3">
@@ -106,12 +162,16 @@ export default function Dashboard() {
             <Card>
               <CardHeader><CardTitle>Top customers</CardTitle></CardHeader>
               <CardContent className="px-2">
-                <Table>
-                  <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead className="text-right">Visits</TableHead><TableHead className="text-right">Spent</TableHead></TableRow></TableHeader>
-                  <TableBody>{d.top_customers.map((c) => (
-                    <TableRow key={c.phone}><TableCell><div className="font-medium">{c.name}</div><div className="text-xs text-muted-foreground">{maskPhone(c.phone)}</div></TableCell><TableCell className="text-right tabular-nums">{c.visits}</TableCell><TableCell className="text-right tabular-nums">{formatPaise(c.spent_paise)}</TableCell></TableRow>
-                  ))}</TableBody>
-                </Table>
+                {d.top_customers.length === 0 ? (
+                  <p className="px-3 text-sm text-muted-foreground">No customer visits recorded yet.</p>
+                ) : (
+                  <Table>
+                    <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead className="text-right">Visits</TableHead><TableHead className="text-right">Spent</TableHead></TableRow></TableHeader>
+                    <TableBody>{d.top_customers.map((c) => (
+                      <TableRow key={c.phone}><TableCell><div className="font-medium">{c.name}</div><div className="text-xs text-muted-foreground">{maskPhone(c.phone)}</div></TableCell><TableCell className="text-right tabular-nums">{c.visits}</TableCell><TableCell className="text-right tabular-nums">{formatPaise(c.spent_paise)}</TableCell></TableRow>
+                    ))}</TableBody>
+                  </Table>
+                )}
               </CardContent>
             </Card>
             <Card>

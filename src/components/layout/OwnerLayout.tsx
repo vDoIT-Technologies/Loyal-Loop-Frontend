@@ -1,10 +1,10 @@
 import { Suspense, useState } from "react";
 import { NavLink, Outlet, Link } from "react-router";
 import {
-  LayoutDashboard, Users, Megaphone, Gift, UserCog, Wallet, CreditCard, ScrollText, QrCode, Settings, ReceiptIndianRupee, LogOut, Menu, X, ShieldAlert,
+  LayoutDashboard, Users, Megaphone, Gift, UserCog, Wallet, CreditCard, ScrollText, QrCode, Settings, ReceiptIndianRupee, LogOut, Menu, X, ShieldAlert, AlertTriangle,
 } from "lucide-react";
 import { useAuth } from "@/auth/AuthProvider";
-import { useShop } from "@/api/hooks";
+import { useShop, useWallet } from "@/api/hooks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Logo } from "./Brand";
@@ -31,6 +31,9 @@ export default function OwnerLayout() {
   const trialDays = shop?.status === "trial" ? Math.max(0, Math.ceil((+new Date(shop.trial_ends_at) - Date.now()) / 86_400_000)) : null;
   const suspended = isSuspendedError(shopError) || shop?.status === "suspended";
   const noShop = isForbiddenError(shopError);
+  const { data: wallet } = useWallet(Boolean(shop && !suspended && !noShop && user?.role === "owner"));
+  const displayBalance = wallet?.balance_paise ?? shop?.wallet_balance_paise;
+  const lowBalance = wallet?.low_balance ?? (displayBalance !== undefined ? displayBalance < 10_000 : false);
 
   const nav = (
     <nav className="flex flex-col gap-0.5">
@@ -69,8 +72,28 @@ export default function OwnerLayout() {
           {shop && <Badge variant="secondary" className="capitalize">{shop.plan.replace("_", "-")}</Badge>}
           {trialDays !== null && <Badge variant="warning">Trial · {trialDays} days left</Badge>}
           {suspended && <Badge variant="destructive">Suspended</Badge>}
-          <Link to="/app/wallet" className="ml-auto flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-sm font-semibold">
-            <Wallet className="size-3.5 text-primary" /> {shop ? formatPaise(shop.wallet_balance_paise, { decimals: true }) : "—"}
+          <Link
+            to="/app/wallet"
+            aria-label={lowBalance ? "Message wallet balance low" : "Message wallet"}
+            title={lowBalance ? "Low message wallet balance — top up" : "Message wallet"}
+            className={cn(
+              "ml-auto flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-sm font-semibold transition-colors",
+              lowBalance && "border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100",
+            )}
+          >
+            {lowBalance ? (
+              <AlertTriangle className="size-3.5 text-amber-700" aria-hidden="true" />
+            ) : (
+              <Wallet className="size-3.5 text-primary" aria-hidden="true" />
+            )}
+            <span className="tabular-nums">
+              {displayBalance !== undefined ? formatPaise(displayBalance, { decimals: true }) : "—"}
+            </span>
+            {lowBalance && (
+              <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                Low
+              </Badge>
+            )}
           </Link>
         </header>
         <main className="mx-auto max-w-6xl p-4 pb-24 lg:p-8">
