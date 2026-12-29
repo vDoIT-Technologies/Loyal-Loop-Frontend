@@ -154,7 +154,7 @@ export default function Wallet() {
                     Top-up amount (₹)
                   </label>
                   <p id="topup-amount-hint" className="text-xs text-muted-foreground">
-                    Minimum ₹100 · up to 2 decimal places
+                    Minimum ₹100 · Maximum ₹5,00,000 · up to 2 decimal places
                   </p>
                   <div className="flex gap-2">
                     <Input
@@ -167,7 +167,11 @@ export default function Wallet() {
                       {...f.register("amount")}
                     />
                     <Button type="submit" disabled={topup.isPending || walletQ.isLoading}>
-                      {topup.isPending ? "Opening Razorpay…" : "Top up"}
+                      {topup.isPending
+                        ? topup.phase === "confirming"
+                          ? "Confirming payment..."
+                          : "Opening Razorpay..."
+                        : "Top up"}
                     </Button>
                   </div>
                   {amountError && (
