@@ -189,3 +189,36 @@ describe("pagination", () => {
     }
   });
 });
+
+describe("wallet low_balance threshold (BE-037)", () => {
+  it("reports low_balance when below ₹100 or 1-day average debit spend", async () => {
+    await loginAs("owner@demo.in");
+    const db = getDb().tables;
+    const shop = db.shops.find((s) => s.id === SEED.shopBrew)!;
+
+    // Healthy default balance (>= ₹100 and above average spend)
+    const okWallet = await api.get<WalletView>("/wallet");
+    expect(okWallet.low_balance).toBe(false);
+
+    // Below ₹100 minimum boundary -> low_balance = true
+    shop.wallet_balance_paise = 9999;
+    const belowMin = await api.get<WalletView>("/wallet");
+    expect(belowMin.low_balance).toBe(true);
+
+    // Dynamic 1-day average spend above ₹100 (₹6,000 over 30d = ₹200/day avg)
+    shop.wallet_balance_paise = 15000;
+    db.wallet_transactions.push({
+      id: "wtx-avg-spend",
+      shop_id: shop.id,
+      type: "debit",
+      amount_paise: -600000,
+      balance_after_paise: 15000,
+      ref_type: "campaign",
+      ref_id: "cmp-avg",
+      note: "High volume blast",
+      created_at: new Date().toISOString(),
+    });
+    const belowAvg = await api.get<WalletView>("/wallet");
+    expect(belowAvg.low_balance).toBe(true);
+  });
+});
