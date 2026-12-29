@@ -71,6 +71,7 @@ export default function OwnerLayout() {
           <div className="font-semibold">{shop?.name ?? "…"}</div>
           {shop && <Badge variant="secondary" className="capitalize">{shop.plan.replace("_", "-")}</Badge>}
           {trialDays !== null && <Badge variant="warning">Trial · {trialDays} days left</Badge>}
+          {shop?.status === "past_due" && <Badge variant="destructive">Payment due</Badge>}
           {suspended && <Badge variant="destructive">Suspended</Badge>}
           <Link
             to="/app/wallet"
@@ -107,9 +108,20 @@ export default function OwnerLayout() {
               <Button className="mt-4" variant="outline" onClick={signOut}><LogOut /> Sign out</Button>
             </div>
           ) : (
-            <Suspense fallback={<div className="py-20 text-center text-sm text-muted-foreground">Loading…</div>}>
-              <Outlet />
-            </Suspense>
+            <>
+              {shop?.status === "past_due" && (
+                <div role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950">
+                  <AlertTriangle className="size-4 shrink-0 text-amber-700" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 basis-60">
+                    Your trial or subscription has ended. Your data is safe, but campaigns stop 7 days after the end date.
+                  </span>
+                  <Button asChild size="sm"><Link to="/app/subscription">See plans</Link></Button>
+                </div>
+              )}
+              <Suspense fallback={<div className="py-20 text-center text-sm text-muted-foreground">Loading…</div>}>
+                <Outlet />
+              </Suspense>
+            </>
           )}
         </main>
       </div>

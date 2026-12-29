@@ -146,6 +146,24 @@ describe("Wallet validation & low-balance indicator", () => {
     expect(await screen.findByText("Low balance · Top up →")).toBeInTheDocument();
   });
 
+  it("shows a payment-due notice with a link to the plans, only when the shop is past due", async () => {
+    await loginAs("owner@demo.in");
+    const layout = (
+      <Routes>
+        <Route path="/app" element={<OwnerLayout />}><Route path="wallet" element={<Wallet />} /></Route>
+      </Routes>
+    );
+    const active = renderApp(layout);
+    expect(await screen.findByText("Brew & Bake Café")).toBeInTheDocument();
+    expect(screen.queryByText("Payment due")).not.toBeInTheDocument();
+    active.unmount();
+
+    getDb().tables.shops.find((s) => s.id === SEED.shopBrew)!.status = "past_due";
+    renderApp(layout);
+    expect(await screen.findByText("Payment due")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See plans" })).toHaveAttribute("href", "/app/subscription");
+  });
+
   it("renders empty transaction state and retry button when wallet transactions fail to load", async () => {
     await loginAs("owner@demo.in");
     const origGet = api.get.bind(api);
