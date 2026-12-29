@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Store } from "lucide-react";
 import { toast } from "sonner";
-import { useAdminShops, useAdminStats, useAdminUpdateShop } from "@/api/hooks";
+import { useAdminShops, useAdminStats, useAdminUpdateShop, type AdminShop } from "@/api/hooks";
 import { Pagination } from "@/components/ui/pagination";
 import { usePageState } from "@/hooks/usePagination";
 import type { ShopStatus } from "@/api/types";
@@ -8,6 +9,14 @@ import { PageHeader, Stat } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -23,12 +32,27 @@ const ST: Record<ShopStatus, "success" | "warning" | "destructive" | "secondary"
 
 export default function AdminShops() {
   const [page, setPage] = usePageState();
+  const [suspendTarget, setSuspendTarget] = useState<AdminShop | null>(null);
   const shopsQ = useAdminShops(page);
   const statsQ = useAdminStats();
   const upd = useAdminUpdateShop();
   const res = shopsQ.data;
   const stats = statsQ.data;
   const data = res?.items;
+
+  const confirmSuspend = () => {
+    if (!suspendTarget) return;
+    upd.mutate(
+      { id: suspendTarget.id, status: "suspended" },
+      {
+        onSuccess: (updated) => {
+          setSuspendTarget(null);
+          toast.success(`${updated.name} suspended`);
+        },
+        onError: toastError,
+      },
+    );
+  };
 
   return (
     <>
@@ -151,15 +175,7 @@ export default function AdminShops() {
                             variant="outline"
                             className="text-destructive"
                             disabled={busy}
-                            onClick={() =>
-                              upd.mutate(
-                                { id: s.id, status: "suspended" },
-                                {
-                                  onSuccess: (updated) => toast.success(`${updated.name} suspended`),
-                                  onError: toastError,
-                                },
-                              )
-                            }
+                            onClick={() => setSuspendTarget(s)}
                           >
                             Suspend
                           </Button>
@@ -184,6 +200,31 @@ export default function AdminShops() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog
+        open={Boolean(suspendTarget)}
+        onOpenChange={(open) => {
+          if (!open && !upd.isPending) setSuspendTarget(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Suspend {suspendTarget?.name}?</DialogTitle>
+            <DialogDescription>
+              Staff billing, customer QR join, and scheduled campaigns for this shop will be blocked (423) until you
+              reactivate it.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={upd.isPending} onClick={() => setSuspendTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" disabled={upd.isPending} onClick={confirmSuspend}>
+              {upd.isPending ? "Suspending…" : "Confirm suspend"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
