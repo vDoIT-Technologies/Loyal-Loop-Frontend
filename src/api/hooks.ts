@@ -1,6 +1,7 @@
 /** TanStack Query hooks — one place for every endpoint, cache keys and invalidations. */
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ChatReply, ChatRequest } from "@/features/owner/chat/types";
 import { api, USE_MOCKS } from "./client";
 import {
   ApiError,
@@ -232,6 +233,7 @@ export const aiWrite = (segment_key: SegmentKey, goal?: string) => {
   const parsed = aiWriterInputSchema.parse({ segment_key, goal: goal?.trim() || undefined });
   return api.post<{ suggestions: string[]; model: string }>("/ai/campaign-writer", parsed);
 };
+export const askChat = (body: ChatRequest) => api.post<ChatReply>("/ai/chat", body);
 
 const TOPUP_CHECKS = 15;
 const TOPUP_INTERVAL_MS = 2000;
