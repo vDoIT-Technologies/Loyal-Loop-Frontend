@@ -159,7 +159,14 @@ r.post("/webhooks/whatsapp", "public", (c) => {
 // ── reports & logs ──
 r.get("/reports/dashboard", [...OWNER], reports.dashboard);
 r.get("/reports/members.csv", [...OWNER], reports.membersCsv);
-r.get("/audit-logs", [...OWNER], (c) => paginate(c, t().audit_logs.filter((a) => a.shop_id === shopOf(c).id).sort((a, b) => b.id - a.id)));
+r.get("/audit-logs", [...OWNER], (c) => {
+  const shopId = shopOf(c).id;
+  const rows = t()
+    .audit_logs.filter((a) => a.shop_id === shopId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true }))
+    .slice(0, 200);
+  return paginate(c, rows);
+});
 r.get("/messages", [...OWNER], (c) => paginate(c, t().message_logs.filter((m) => m.shop_id === shopOf(c).id).sort((a, b) => b.created_at.localeCompare(a.created_at))));
 
 // ── public + customer portal ──

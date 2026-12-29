@@ -331,6 +331,12 @@ export const aiWriterInputSchema = z.object({
   goal: z.string().trim().max(AI_GOAL_MAX_LENGTH, "Goal must be at most 300 characters").optional(),
 });
 
+export const auditLogsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+export type AuditLogsQuery = z.infer<typeof auditLogsQuerySchema>;
+
 export const campaignSchema = z
   .object({
     name: z.string().trim().min(2, "Campaign name must be at least 2 characters"),
