@@ -341,7 +341,7 @@ r.post("/dev/inbound", "public", (c) => {
   const from = String(c.body?.from ?? "").trim();
   const text = String(c.body?.text ?? "");
   const shopId = c.body?.shop_id ? String(c.body.shop_id).trim() : null;
-  if (!/^\+[1-9]\d{6,14}$/.test(from)) fail(400, "validation_failed", "Enter a valid phone number");
+  if (!/^\+\d{10,15}$/.test(from)) fail(400, "validation_failed", "Phone must be in E.164 format (e.g. +919876543210)");
   if (!text.trim()) fail(400, "validation_failed", "Message text is required");
   return applyMockInboundStop(from, text, shopId);
 });

@@ -428,7 +428,7 @@ export const devInboundFormSchema = z.object({
 export type DevInboundForm = z.input<typeof devInboundFormSchema>;
 
 export const devInboundPayloadSchema = z.object({
-  from: z.string().regex(/^\+[1-9]\d{6,14}$/, "Enter a valid mobile number"),
+  from: z.string().regex(/^\+[1-9]\d{9,14}$/, "Phone must be in E.164 format (e.g. +919876543210)"),
   text: z.string().trim().min(1, "Message text is required"),
   shop_id: z.string().uuid().optional(),
 });
