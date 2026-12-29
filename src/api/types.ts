@@ -396,6 +396,7 @@ export const joinSchema = z.object({
 export type JoinForm = z.input<typeof joinSchema>;
 
 export const MIN_WALLET_TOPUP_PAISE = 10_000;
+export const MAX_WALLET_TOPUP_PAISE = 50_000_000; // ₹5,00,000
 
 export const walletTopupFormSchema = z.object({
   amount: z
@@ -409,12 +410,20 @@ export const walletTopupFormSchema = z.object({
     .refine((v) => {
       const paise = rupeesToPaise(v);
       return Number.isSafeInteger(paise) && paise >= MIN_WALLET_TOPUP_PAISE;
-    }, "Minimum top-up is ₹100"),
+    }, "Minimum top-up is ₹100")
+    .refine((v) => {
+      const paise = rupeesToPaise(v);
+      return Number.isSafeInteger(paise) && paise <= MAX_WALLET_TOPUP_PAISE;
+    }, "Maximum top-up is ₹5,00,000"),
 });
 export type WalletTopupForm = z.input<typeof walletTopupFormSchema>;
 
 export const walletTopupPayloadSchema = z.object({
-  amount_paise: z.number().int().min(MIN_WALLET_TOPUP_PAISE, "Minimum top-up is ₹100"),
+  amount_paise: z
+    .number()
+    .int()
+    .min(MIN_WALLET_TOPUP_PAISE, "Minimum top-up is ₹100")
+    .max(MAX_WALLET_TOPUP_PAISE, "Maximum top-up is ₹5,00,000"),
 });
 
 export const devInboundFormSchema = z.object({
