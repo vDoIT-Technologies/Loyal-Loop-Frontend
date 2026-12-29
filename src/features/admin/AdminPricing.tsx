@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
@@ -15,12 +15,45 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Field, Skeleton } from "@/components/ui/misc";
+import { Skeleton } from "@/components/ui/misc";
 import { applyFieldErrors, errMsg, toastError } from "@/lib/errors";
 import { rupeesToPaise } from "@/lib/utils";
 
 const paiseToRupeeString = (paise: number, alwaysDecimals = false) =>
   alwaysDecimals || paise % 100 !== 0 ? (paise / 100).toFixed(2) : String(paise / 100);
+
+/** Keeps a fixed-height message row so showing or clearing an error never shifts submit buttons. */
+function ReservedField({
+  label,
+  error,
+  hint,
+  children,
+  htmlFor,
+}: {
+  label: string;
+  error?: string;
+  hint?: string;
+  children: ReactNode;
+  htmlFor?: string;
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={htmlFor} className="text-sm font-medium">
+        {label}
+      </label>
+      {children}
+      <p
+        className={
+          error
+            ? "min-h-4 text-xs font-medium text-destructive"
+            : "min-h-4 text-xs text-muted-foreground"
+        }
+      >
+        {error ?? hint ?? "\u00A0"}
+      </p>
+    </div>
+  );
+}
 
 function MessagePricingCard({
   pricing,
@@ -30,7 +63,6 @@ function MessagePricingCard({
   const save = useSaveAdminPricing();
   const f = useForm<AdminMessagePricingForm>({
     resolver: zodResolver(adminMessagePricingFormSchema),
-    mode: "onBlur",
     defaultValues: {
       utility_rupees: paiseToRupeeString(pricing.utility_paise, true),
       marketing_rupees: paiseToRupeeString(pricing.marketing_paise, true),
@@ -76,7 +108,7 @@ function MessagePricingCard({
       </CardHeader>
       <CardContent>
         <form aria-labelledby="admin-msg-pricing-heading" className="space-y-3" noValidate onSubmit={onSubmit}>
-          <Field
+          <ReservedField
             htmlFor="pricing-utility"
             label="Utility (receipts, welcome) ₹"
             hint="e.g. 0.20 (20 paise)"
@@ -89,8 +121,8 @@ function MessagePricingCard({
               aria-invalid={Boolean(e.utility_rupees)}
               {...f.register("utility_rupees")}
             />
-          </Field>
-          <Field
+          </ReservedField>
+          <ReservedField
             htmlFor="pricing-marketing"
             label="Marketing (campaigns, birthdays) ₹"
             hint="e.g. 1.10 (110 paise)"
@@ -103,11 +135,11 @@ function MessagePricingCard({
               aria-invalid={Boolean(e.marketing_rupees)}
               {...f.register("marketing_rupees")}
             />
-          </Field>
-          <Field
+          </ReservedField>
+          <ReservedField
             htmlFor="pricing-authentication"
-            label="Authentication (redemption OTPs) ₹"
-            hint="e.g. 0.18 (18 paise)"
+            label="Authentication (redemption OTPs — not active yet) ₹"
+            hint="Not active yet — backend still charges utility pricing for OTPs"
             error={e.authentication_rupees?.message}
           >
             <Input
@@ -117,7 +149,7 @@ function MessagePricingCard({
               aria-invalid={Boolean(e.authentication_rupees)}
               {...f.register("authentication_rupees")}
             />
-          </Field>
+          </ReservedField>
           <Button type="submit" disabled={save.isPending}>
             {save.isPending ? "Saving…" : "Save pricing"}
           </Button>
@@ -140,7 +172,6 @@ function PlansCard({ plans }: { plans: Plan[] }) {
 
   const f = useForm<AdminPlansForm>({
     resolver: zodResolver(adminPlansFormSchema),
-    mode: "onBlur",
     defaultValues: { plans: toFormRows(plans) },
   });
 
@@ -185,7 +216,7 @@ function PlansCard({ plans }: { plans: Plan[] }) {
                   {planMeta.code.replace("_", " ")} · per {planMeta.per}
                 </legend>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field
+                  <ReservedField
                     htmlFor={`plan-${planMeta.code}-name`}
                     label="Plan name"
                     error={rowErr?.name?.message}
@@ -196,8 +227,8 @@ function PlansCard({ plans }: { plans: Plan[] }) {
                       aria-invalid={Boolean(rowErr?.name)}
                       {...f.register(`plans.${i}.name`)}
                     />
-                  </Field>
-                  <Field
+                  </ReservedField>
+                  <ReservedField
                     htmlFor={`plan-${planMeta.code}-price`}
                     label={`Monthly price (₹ / ${planMeta.per})`}
                     error={rowErr?.price_rupees?.message}
@@ -209,8 +240,8 @@ function PlansCard({ plans }: { plans: Plan[] }) {
                       aria-invalid={Boolean(rowErr?.price_rupees)}
                       {...f.register(`plans.${i}.price_rupees`)}
                     />
-                  </Field>
-                  <Field
+                  </ReservedField>
+                  <ReservedField
                     htmlFor={`plan-${planMeta.code}-outlets`}
                     label="Max outlets"
                     error={rowErr?.max_outlets?.message}
@@ -224,8 +255,8 @@ function PlansCard({ plans }: { plans: Plan[] }) {
                       aria-invalid={Boolean(rowErr?.max_outlets)}
                       {...f.register(`plans.${i}.max_outlets`)}
                     />
-                  </Field>
-                  <div className="flex items-center justify-between rounded-md border px-3 py-2">
+                  </ReservedField>
+                  <div className="flex items-center justify-between self-start rounded-md border px-3 py-2 sm:mt-6">
                     <label htmlFor={`plan-${planMeta.code}-active`} className="text-sm font-medium">
                       Active for signup
                     </label>
