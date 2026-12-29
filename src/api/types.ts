@@ -416,6 +416,24 @@ export const walletTopupPayloadSchema = z.object({
   amount_paise: z.number().int().min(MIN_WALLET_TOPUP_PAISE, "Minimum top-up is ₹100"),
 });
 
+export const devInboundFormSchema = z.object({
+  from: phone,
+  text: z.string().trim().min(1, "Enter a message reply (e.g. STOP)"),
+  shop_id: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || z.string().uuid().safeParse(v).success, "Enter a valid shop ID (UUID)")
+    .optional(),
+});
+export type DevInboundForm = z.input<typeof devInboundFormSchema>;
+
+export const devInboundPayloadSchema = z.object({
+  from: z.string().regex(/^\+[1-9]\d{6,14}$/, "Enter a valid mobile number"),
+  text: z.string().trim().min(1, "Message text is required"),
+  shop_id: z.string().uuid().optional(),
+});
+export type DevInboundPayload = z.infer<typeof devInboundPayloadSchema>;
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) {
     super(message);
