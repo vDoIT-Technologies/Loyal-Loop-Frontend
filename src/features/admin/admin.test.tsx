@@ -128,9 +128,24 @@ describe("AdminShops integration (BE-052)", () => {
     const suspendButtons = screen.getAllByRole("button", { name: "Suspend" });
     fireEvent.click(suspendButtons[0]);
 
+    // Clicking Suspend opens confirmation dialog without calling PATCH yet
+    expect(await screen.findByText("Suspend Glow Salon?")).toBeInTheDocument();
+    expect(patchSpy).not.toHaveBeenCalledWith(expect.stringMatching(/^\/admin\/shops\//), { status: "suspended" });
+
+    // Cancel aborts suspension without mutating
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Suspend Glow Salon?")).not.toBeInTheDocument());
+    expect(patchSpy).not.toHaveBeenCalledWith(expect.stringMatching(/^\/admin\/shops\//), { status: "suspended" });
+
+    // Re-open Suspend and confirm
+    fireEvent.click(screen.getAllByRole("button", { name: "Suspend" })[0]);
+    expect(await screen.findByText("Suspend Glow Salon?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm suspend" }));
+
     await waitFor(() =>
       expect(patchSpy).toHaveBeenCalledWith(expect.stringMatching(/^\/admin\/shops\//), { status: "suspended" }),
     );
+    await waitFor(() => expect(screen.queryByText("Suspend Glow Salon?")).not.toBeInTheDocument());
 
     const reactivateBtn = await screen.findByRole("button", { name: "Reactivate" });
     fireEvent.click(reactivateBtn);
@@ -171,11 +186,12 @@ describe("AdminPricing integration (BE-053)", () => {
 
     const utilInput = (await screen.findByLabelText("Utility (receipts, welcome) ₹")) as HTMLInputElement;
     const mktInput = screen.getByLabelText("Marketing (campaigns, birthdays) ₹") as HTMLInputElement;
-    const authInput = screen.getByLabelText("Authentication (redemption OTPs) ₹") as HTMLInputElement;
+    const authInput = screen.getByLabelText("Authentication (redemption OTPs — not active yet) ₹") as HTMLInputElement;
 
     expect(utilInput.value).toBe("0.20");
     expect(mktInput.value).toBe("1.10");
     expect(authInput.value).toBe("0.18");
+    expect(screen.getByText(/Not active yet — backend still charges utility pricing/i)).toBeInTheDocument();
 
     // Invalid message price blocks submission before hitting backend
     fireEvent.change(mktInput, { target: { value: "-5" } });
@@ -194,13 +210,14 @@ describe("AdminPricing integration (BE-053)", () => {
       }),
     );
 
-    // Invalid plan outlets (< 1) shows inline error
+    // Invalid plan outlets (< 1) shows inline error in reserved space
     const basicOutlets = screen.getAllByLabelText("Max outlets")[0] as HTMLInputElement;
     fireEvent.change(basicOutlets, { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "Save plans" }));
-    expect(await screen.findByText("At least 1 outlet is required")).toBeInTheDocument();
+    const errEl = await screen.findByText("At least 1 outlet is required");
+    expect(errEl.className).toMatch(/\bmin-h-4\b/);
 
-    // Valid plan edit submits clean integer paise + max_outlets
+    // Fix without blurring first and immediately click Save plans -> saves on first click
     fireEvent.change(basicOutlets, { target: { value: "2" } });
     const basicPrice = screen.getAllByLabelText("Monthly price (₹ / shop)")[0] as HTMLInputElement;
     fireEvent.change(basicPrice, { target: { value: "349" } });
