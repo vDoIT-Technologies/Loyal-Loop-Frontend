@@ -135,7 +135,7 @@ export default function Wallet() {
               )}
             </div>
             <CardContent className="pt-5">
-              <form noValidate onSubmit={submit} aria-labelledby="topup-heading" className="space-y-3">
+              <form noValidate onSubmit={submit} aria-label="Wallet top-up" className="space-y-3">
                 <div className="flex flex-wrap gap-2">
                   {PRESET_AMOUNTS.map((v) => (
                     <Button
@@ -150,7 +150,7 @@ export default function Wallet() {
                   ))}
                 </div>
                 <div className="grid gap-1.5">
-                  <label id="topup-heading" htmlFor="topup-amount" className="text-sm font-medium">
+                  <label htmlFor="topup-amount" className="text-sm font-medium">
                     Top-up amount (₹)
                   </label>
                   <p id="topup-amount-hint" className="text-xs text-muted-foreground">
