@@ -279,7 +279,7 @@ function RedeemPanel({ member, e164, loading, error, onDone, log }: {
 
   const start = async (r: Reward) => {
     if (!member) return; setBusy(true);
-    try { const res = await redemptionApi.start(member.id, r.id); setPending({ ...res, reward: r }); setCode(""); toast.success("OTP sent to the customer's WhatsApp"); }
+    try { const res = await redemptionApi.start(member.id, r.id); setPending({ ...res, reward: r }); setCode(""); toast.success("OTP sent to the customer's phone"); }
     catch (e) { toast.error(isNotImplementedError(e) ? "Reward redemption (BE-028) is not yet built on the server." : errMsg(e)); } finally { setBusy(false); }
   };
   const verify = async () => {
@@ -300,7 +300,7 @@ function RedeemPanel({ member, e164, loading, error, onDone, log }: {
   if (pending) return (
     <div className="mx-auto max-w-md space-y-5 py-4 text-center">
       <div className="mx-auto grid size-16 place-items-center rounded-full bg-accent"><KeyRound className="size-8 text-primary" /></div>
-      <p className="text-lg">Ask the customer for the 6-digit code sent to <b>{formatPhone(pending.sent_to)}</b> on WhatsApp</p>
+      <p className="text-lg">Ask the customer for the 6-digit code sent to <b>{formatPhone(pending.sent_to)}</b></p>
       <div className="relative mx-auto w-fit" onClick={() => document.getElementById("otp-input")?.focus()}>
         <input id="otp-input" autoFocus value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} onKeyDown={(e) => e.key === "Enter" && verify()}
           inputMode="numeric" autoComplete="one-time-code" placeholder="••••••" className="absolute inset-0 opacity-0" aria-label="OTP" />
