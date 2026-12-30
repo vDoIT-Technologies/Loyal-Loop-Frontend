@@ -11,6 +11,7 @@ import {
   devInboundPayloadSchema,
   estimateCampaignSchema,
   updateConsentSchema,
+  templateContentSidSchema,
   updateTemplateStatusSchema,
   walletTopupPayloadSchema,
   weeklySummarySubscriptionSchema,
@@ -419,6 +420,14 @@ export function useSetTemplateStatus() {
       const payload = updateTemplateStatusSchema.parse({ status: b.status });
       return api.patch<WhatsAppTemplate>(`/admin/templates/${b.id}`, payload);
     },
+    onSuccess: () => inv(qk.templates, ["audit"]),
+  });
+}
+export function useSetTemplateContentSid() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (b: { id: string; sid: string }) =>
+      api.patch<WhatsAppTemplate>(`/admin/templates/${b.id}`, { twilio_content_sid: templateContentSidSchema.parse(b.sid) }),
     onSuccess: () => inv(qk.templates, ["audit"]),
   });
 }
