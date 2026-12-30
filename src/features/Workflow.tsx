@@ -39,7 +39,7 @@ const STAGES: { stage: string; steps: { actor: Actor; title: string; body: strin
     stage: "3 · Bring customers back",
     steps: [
       { actor: "Owner", title: "Pick a ready-made segment", body: "Not visited in 30 days, birthday this week, top 20%, new this month, points expiring.", to: "/app/campaigns", login: "owner" },
-      { actor: "Owner", title: "Write the offer (AI optional)", body: "Approved WhatsApp template + offer text. AI writer (gpt-4o-mini) drafts suggestions; owner edits and approves.", to: "/app/campaigns", login: "owner", rules: ["AI behind feature flag + monthly cap", "Product works fully with AI off"] },
+      { actor: "Owner", title: "Write the offer (AI optional)", body: "Approved WhatsApp template + offer text. AI writer drafts suggestions; owner edits and approves.", to: "/app/campaigns", login: "owner", rules: ["AI behind feature flag + monthly cap", "Product works fully with AI off"] },
       { actor: "System", title: "Send safely", body: "Estimate cost → hold wallet → send via BullMQ → debit actual → release remainder. Results tracked per campaign.", rules: ["Opted-in only; STOP opts out immediately", "Max 2 campaigns / customer / shop / week", "Quiet hours 9 PM – 9 AM → auto-scheduled", "Blocked if wallet < estimated cost"] },
       { actor: "Customer", title: "Reply STOP", body: "Inbound webhook flips opt-in off; customer excluded from every future campaign.", to: "/dev/inbox" },
       { actor: "Owner", title: "Measure", body: "Dashboard: members, repeat rate, points issued/redeemed, campaign results, CSV export.", to: "/app", login: "owner" },
@@ -91,7 +91,7 @@ export default function Workflow() {
                         <p className="mt-1 text-sm text-muted-foreground">{st.body}</p>
                         {st.rules && (
                           <ul className="mt-2 flex flex-wrap gap-1.5">
-                            {st.rules.map((r) => <li key={r}><Badge variant="outline" className="font-medium"><CheckCircle2 className="size-3 text-primary" />{r}</Badge></li>)}
+                            {st.rules.map((r) => <li key={r}><Badge variant="outline" className="font-medium whitespace-normal"><CheckCircle2 className="size-3 shrink-0 text-primary" />{r}</Badge></li>)}
                           </ul>
                         )}
                       </div>

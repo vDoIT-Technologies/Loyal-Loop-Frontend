@@ -97,7 +97,7 @@ export default function Wallet() {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
         <div className="space-y-6">
           <Card className="overflow-hidden">
             <div className="bg-gradient-to-br from-[oklch(0.35_0.08_160)] to-[oklch(0.45_0.11_158)] p-6 text-white">

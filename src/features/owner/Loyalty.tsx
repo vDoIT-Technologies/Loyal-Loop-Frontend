@@ -125,8 +125,8 @@ function RewardsCard() {
             <div key={r.id} className="flex items-center gap-3 rounded-lg border p-3">
               <div className="grid size-10 place-items-center rounded-lg bg-amber-100 text-sm font-bold text-amber-800">{r.points_cost}</div>
               <div className="flex-1"><div className={`font-medium ${r.active ? "" : "text-muted-foreground line-through"}`}>{r.title}</div><div className="text-xs text-muted-foreground">{r.points_cost} points</div></div>
-              <Button size="icon" variant="ghost" onClick={() => setEdit(r)}><Pencil /></Button>
-              <Switch checked={r.active} onCheckedChange={(v) => save.mutate({ ...r, active: v }, { onError: toastError })} />
+              <Button size="icon" variant="ghost" aria-label={`Edit ${r.title}`} onClick={() => setEdit(r)}><Pencil /></Button>
+              <Switch aria-label={`${r.title} is active`} checked={r.active} onCheckedChange={(v) => save.mutate({ ...r, active: v }, { onError: toastError })} />
             </div>
           ))}
         <Pagination page={pg.page} totalPages={pg.totalPages} total={pg.total} onPageChange={pg.setPage} />
@@ -140,7 +140,7 @@ export default function Loyalty() {
   return (
     <>
       <PageHeader title="Rules & rewards" description="How customers earn and what they can claim" />
-      <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]"><RulesCard /><RewardsCard /></div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.3fr_1fr]"><RulesCard /><RewardsCard /></div>
     </>
   );
 }

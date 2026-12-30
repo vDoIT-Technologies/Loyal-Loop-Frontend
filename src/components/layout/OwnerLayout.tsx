@@ -53,7 +53,7 @@ export default function OwnerLayout() {
       <aside className={cn("fixed inset-y-0 left-0 z-40 flex w-[250px] flex-col gap-6 bg-[oklch(0.3_0.07_160)] p-4 transition-transform lg:sticky lg:top-0 lg:h-dvh lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
         <div className="flex items-center justify-between">
           <Logo light />
-          <button className="text-white lg:hidden" onClick={() => setOpen(false)}><X className="size-5" /></button>
+          <button className="text-white lg:hidden" aria-label="Close menu" onClick={() => setOpen(false)}><X className="size-5" /></button>
         </div>
         <Button asChild className="bg-[var(--gold)] text-[oklch(0.25_0.05_80)] hover:bg-[var(--gold)]/90">
           <Link to="/staff"><ReceiptIndianRupee /> Open billing screen</Link>

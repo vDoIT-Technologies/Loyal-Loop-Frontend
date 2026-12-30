@@ -105,7 +105,7 @@ export default function MyPoints() {
                 <section className="order-5 flex items-center gap-3 rounded-2xl bg-card p-5 shadow-sm lg:order-none">
                   <BellRing className="size-5 text-primary" />
                   <div className="flex-1 text-sm"><div className="font-semibold">WhatsApp messages</div><div className="text-xs text-muted-foreground">Points receipts and offers from this shop</div></div>
-                  <Switch checked={optedIn} disabled={opt.isPending} onCheckedChange={(c) => opt.mutate({ id: v.membership.id, whatsapp_opt_in: c }, { onSuccess: () => toast.success(c ? "Subscribed to messages" : "You won't get messages from this shop"), onError: toastError })} />
+                  <Switch aria-label="WhatsApp messages" checked={optedIn} disabled={opt.isPending} onCheckedChange={(c) => opt.mutate({ id: v.membership.id, whatsapp_opt_in: c }, { onSuccess: () => toast.success(c ? "Subscribed to messages" : "You won't get messages from this shop"), onError: toastError })} />
                 </section>
               </div>
 
