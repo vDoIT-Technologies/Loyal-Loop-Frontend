@@ -237,6 +237,12 @@ export const templateStatusSchema = z.enum(["approved", "pending", "rejected"]);
 export const updateTemplateStatusSchema = z.object({
   status: templateStatusSchema,
 });
+/** Twilio's id for the template; empty clears it. */
+export const templateContentSidSchema = z
+  .string()
+  .trim()
+  .regex(/^(HX[0-9a-fA-F]{32})?$/, "Must be HX followed by 32 letters or numbers from Twilio")
+  .transform((v) => v || null);
 export type UpdateTemplateStatusForm = z.input<typeof updateTemplateStatusSchema>;
 
 export const adminUpdateShopSchema = z

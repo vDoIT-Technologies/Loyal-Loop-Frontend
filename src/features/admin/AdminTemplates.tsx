@@ -1,13 +1,13 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { MessageSquareText } from "lucide-react";
 import { toast } from "sonner";
-import { useSetTemplateStatus, useTemplates } from "@/api/hooks";
-import { templateStatusSchema, type TemplateStatus } from "@/api/types";
+import { useSetTemplateContentSid, useSetTemplateStatus, useTemplates } from "@/api/hooks";
+import { templateContentSidSchema, templateStatusSchema, type TemplateStatus, type WhatsAppTemplate } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { NativeSelect } from "@/components/ui/input";
+import { Input, NativeSelect } from "@/components/ui/input";
 import { EmptyState, Skeleton } from "@/components/ui/misc";
 import { Pagination } from "@/components/ui/pagination";
 import { useClientPagination } from "@/hooks/usePagination";
@@ -20,6 +20,57 @@ const BADGE: Record<TemplateStatus, "success" | "warning" | "destructive"> = {
 };
 
 const FILTERS: readonly ("all" | TemplateStatus)[] = ["all", "pending", "approved", "rejected"];
+
+/** Twilio sends a template only when its Content SID is saved here (npm run twilio:templates fills them all). */
+function ContentSidForm({ template }: { template: WhatsAppTemplate }) {
+  const save = useSetTemplateContentSid();
+  const saved = template.twilio_content_sid ?? "";
+  const [sid, setSid] = useState(saved);
+  const [error, setError] = useState<string>();
+  const id = `tpl-sid-${template.id}`;
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = templateContentSidSchema.safeParse(sid);
+    if (!parsed.success) return setError(parsed.error.issues[0]?.message);
+    setError(undefined);
+    save.mutate(
+      { id: template.id, sid },
+      {
+        onSuccess: () => toast.success(`Twilio Content SID ${parsed.data ? "saved" : "removed"} for "${template.name}"`),
+        onError: toastError,
+      },
+    );
+  };
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-1" noValidate>
+      <label htmlFor={id} className="text-xs text-muted-foreground">
+        Twilio Content SID
+      </label>
+      <div className="flex gap-2">
+        <Input
+          id={id}
+          className="h-8 min-w-0 flex-1 font-mono text-xs"
+          placeholder="HX… (needed to send with Twilio)"
+          aria-label={`Twilio Content SID for ${template.name}`}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${id}-error` : undefined}
+          value={sid}
+          onChange={(e) => setSid(e.target.value)}
+        />
+        <Button type="submit" size="sm" variant="outline" disabled={save.isPending || sid.trim() === saved}>
+          Save
+        </Button>
+      </div>
+      {error && (
+        <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
 
 export default function AdminTemplates() {
   const { data, isLoading, isError, error } = useTemplates();
@@ -134,6 +185,7 @@ export default function AdminTemplates() {
                       </NativeSelect>
                     </div>
                   </div>
+                  <ContentSidForm key={t.twilio_content_sid ?? ""} template={t} />
                 </CardContent>
               </Card>
             );

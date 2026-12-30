@@ -125,6 +125,33 @@ describe("AdminTemplates integration", () => {
   });
 });
 
+describe("AdminTemplates Twilio Content SID", () => {
+  it("refuses a wrong id, saves a correct one and can clear it", async () => {
+    await loginAs("admin@loyalloop.in", "admin1234");
+    const patchSpy = vi.spyOn(api, "patch");
+    renderPage(<AdminTemplates />);
+
+    const field = () => screen.getByLabelText("Twilio Content SID for points_earned") as HTMLInputElement;
+    const submit = () => fireEvent.submit(field().closest("form")!);
+    await screen.findByLabelText("Twilio Content SID for points_earned");
+
+    fireEvent.change(field(), { target: { value: "SM123" } });
+    submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/HX/);
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    const sid = `HX${"a1".repeat(16)}`;
+    fireEvent.change(field(), { target: { value: ` ${sid} ` } });
+    submit();
+    await waitFor(() => expect(patchSpy).toHaveBeenLastCalledWith(expect.any(String), { twilio_content_sid: sid }));
+    await waitFor(() => expect(field().value).toBe(sid));
+
+    fireEvent.change(field(), { target: { value: "" } });
+    submit();
+    await waitFor(() => expect(patchSpy).toHaveBeenLastCalledWith(expect.any(String), { twilio_content_sid: null }));
+  });
+});
+
 describe("Campaigns Owner Templates & Error handling", () => {
   it("shows Retry on GET /campaigns failure and renders only marketing templates", async () => {
     await loginAs("owner@demo.in");

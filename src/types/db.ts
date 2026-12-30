@@ -62,7 +62,7 @@ export interface RedemptionRow {
 }
 export interface WhatsAppTemplateRow {
   id: string; name: string; category: TemplateCategory; language: string; body: string; variables: string[]; status: TemplateStatus;
-  meta_template_id: string | null; updated_at: string;
+  meta_template_id: string | null; twilio_content_sid?: string | null; updated_at: string;
 }
 export interface CampaignRow {
   id: string; shop_id: string; name: string; segment_key: SegmentKey; template_id: string; variables: Record<string, string>; scheduled_at: string | null;

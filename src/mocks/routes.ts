@@ -327,8 +327,13 @@ r.put("/admin/pricing", [...ADMIN], (c) => {
 });
 r.patch("/admin/templates/:id", [...ADMIN], (c) => {
   const tpl = t().whatsapp_templates.find((x) => x.id === c.params.id) ?? fail(404, "not_found", "Template not found");
-  if (!["approved", "pending", "rejected"].includes(c.body.status)) fail(400, "bad_status", "Invalid status");
-  tpl!.status = c.body.status as TemplateStatus; tpl!.updated_at = nowIso(); return tpl;
+  if (c.body.status === undefined && c.body.twilio_content_sid === undefined) fail(400, "validation_failed", "Send status or twilio_content_sid");
+  if (c.body.status !== undefined) {
+    if (!["approved", "pending", "rejected"].includes(c.body.status)) fail(400, "bad_status", "Invalid status");
+    tpl!.status = c.body.status as TemplateStatus;
+  }
+  if (c.body.twilio_content_sid !== undefined) tpl!.twilio_content_sid = c.body.twilio_content_sid;
+  tpl!.updated_at = nowIso(); return tpl;
 });
 
 // ── dev tools (BE-054) ──
