@@ -433,8 +433,8 @@ export default function StaffScreen() {
             <span className="rounded-full bg-white/10 px-3 py-1"><b className="tabular-nums">{shiftBills}</b> bill{shiftBills === 1 ? "" : "s"} · <b className="tabular-nums">{shiftPoints}</b> pts</span>
           </div>
           <div className="ml-auto flex gap-1 md:ml-2">
-            {user?.role === "owner" && <Button variant="ghost" size="sm" className="text-white hover:bg-white/10 hover:text-white" asChild><Link to="/app"><LayoutDashboard /><span className="hidden sm:inline">Dashboard</span></Link></Button>}
-            <Button variant="ghost" size="sm" className="text-white hover:bg-white/10 hover:text-white" onClick={signOut}><LogOut /><span className="hidden sm:inline">Sign out</span></Button>
+            {user?.role === "owner" && <Button variant="ghost" size="sm" className="text-white hover:bg-white/10 hover:text-white" asChild><Link to="/app" aria-label="Dashboard"><LayoutDashboard /><span className="hidden sm:inline">Dashboard</span></Link></Button>}
+            <Button variant="ghost" size="sm" className="text-white hover:bg-white/10 hover:text-white" aria-label="Sign out" onClick={signOut}><LogOut /><span className="hidden sm:inline">Sign out</span></Button>
           </div>
         </div>
       </header>

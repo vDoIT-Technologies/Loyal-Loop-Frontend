@@ -123,7 +123,7 @@ export default function Dashboard() {
             />
           </div>
 
-          <div className="mt-6 grid gap-4 lg:grid-cols-3">
+          <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
             <Card className="lg:col-span-2">
               <CardHeader><CardTitle>Points activity</CardTitle><CardDescription>Earned vs redeemed per day</CardDescription></CardHeader>
               <CardContent className="h-64">
@@ -158,7 +158,7 @@ export default function Dashboard() {
             </Card>
           </div>
 
-          <div className="mt-6 grid gap-4 lg:grid-cols-2">
+          <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader><CardTitle>Top customers</CardTitle></CardHeader>
               <CardContent className="px-2">
@@ -180,8 +180,8 @@ export default function Dashboard() {
                 {d.campaigns.length === 0 ? <p className="px-3 text-sm text-muted-foreground">No campaigns sent yet. <Link to="/app/campaigns" className="text-primary">Send one →</Link></p> : (
                   <Table>
                     <TableHeader><TableRow><TableHead>Campaign</TableHead><TableHead className="text-right">Sent</TableHead><TableHead className="text-right">Came back</TableHead><TableHead className="text-right">Revenue</TableHead></TableRow></TableHeader>
-                    <TableBody>{d.campaigns.map((c) => (
-                      <TableRow key={c.name}><TableCell className="font-medium">{c.name}</TableCell><TableCell className="text-right">{c.sent}</TableCell><TableCell className="text-right">{c.came_back}</TableCell><TableCell className="text-right">{formatPaise(c.revenue_paise)}</TableCell></TableRow>
+                    <TableBody>{d.campaigns.map((c, i) => (
+                      <TableRow key={`${c.name}-${i}`}><TableCell className="font-medium">{c.name}</TableCell><TableCell className="text-right">{c.sent}</TableCell><TableCell className="text-right">{c.came_back}</TableCell><TableCell className="text-right">{formatPaise(c.revenue_paise)}</TableCell></TableRow>
                     ))}</TableBody>
                   </Table>
                 )}

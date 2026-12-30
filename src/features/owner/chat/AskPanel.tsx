@@ -85,6 +85,7 @@ export function AskPanel({ open, onClose, aiEnabled }: { open: boolean; onClose:
         role="dialog"
         aria-label="Ask LoyalLoop"
         aria-hidden={!open}
+        inert={!open}
         className={cn(
           "fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l bg-background shadow-2xl transition-transform duration-200 sm:w-[420px]",
           open ? "translate-x-0" : "pointer-events-none translate-x-full",

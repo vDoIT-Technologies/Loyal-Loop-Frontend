@@ -30,17 +30,17 @@ export default function Team() {
   return (
     <>
       <PageHeader title="Staff & outlets" description="Staff log in to the billing screen for their outlet" />
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader className="flex-row items-start justify-between"><div><CardTitle>Staff</CardTitle><CardDescription>Can add points, redeem, enrol, view balances</CardDescription></div><Button size="sm" onClick={() => setInv(true)}><Plus /> Invite</Button></CardHeader>
           <CardContent className="space-y-2">
             {!staff.data ? <Skeleton className="h-32" /> : staff.data.length === 0 ? <EmptyState title="No staff yet" hint="Invite your cashier — they get an email with a login link." /> : staffPg.pageItems.map((s) => (
               <div key={s.id} className="flex items-center gap-3 rounded-lg border p-3">
                 <div className="grid size-9 place-items-center rounded-full bg-accent font-bold text-primary">{s.name[0]}</div>
-                <div className="flex-1"><div className="font-medium">{s.name}</div><div className="text-xs text-muted-foreground">{s.email} · {outletName(s.outlet_id)}</div></div>
+                <div className="min-w-0 flex-1"><div className="font-medium">{s.name}</div><div className="text-xs wrap-anywhere text-muted-foreground">{s.email} · {outletName(s.outlet_id)}</div></div>
                 {s.invite_expires_at && <Badge variant="warning">{Date.parse(s.invite_expires_at) > Date.now() ? "Invite pending" : "Invite expired"}</Badge>}
                 {!s.active && <Badge variant="outline">Disabled</Badge>}
-                <Switch checked={s.active} onCheckedChange={(v) => toggle.mutate({ id: s.id, active: v }, { onError: toastError })} />
+                <Switch aria-label={`${s.name} can sign in`} checked={s.active} onCheckedChange={(v) => toggle.mutate({ id: s.id, active: v }, { onError: toastError })} />
               </div>
             ))}
             <Pagination page={staffPg.page} totalPages={staffPg.totalPages} total={staffPg.total} onPageChange={staffPg.setPage} />
