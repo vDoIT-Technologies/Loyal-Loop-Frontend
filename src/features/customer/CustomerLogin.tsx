@@ -46,7 +46,7 @@ export default function CustomerLogin() {
         <div className="text-center lg:text-left">
           <div className="mx-auto mb-3 grid size-12 place-items-center rounded-2xl bg-[#25d366]/15 lg:mx-0"><MessageCircle className="size-6 text-[#128c4a]" /></div>
           <h1 className="text-2xl font-extrabold">{otp ? "Enter your code" : "My points"}</h1>
-          <p className="text-sm text-muted-foreground">{otp ? <>Sent on WhatsApp to <b>{formatPhone(otp.to)}</b></> : "We'll send a 6-digit code to your WhatsApp"}</p>
+          <p className="text-sm text-muted-foreground">{otp ? <>Sent to <b>{formatPhone(otp.to)}</b></> : "We'll send a 6-digit code to your phone"}</p>
         </div>
         {!otp ? (
           <form className="space-y-3" onSubmit={request}>
