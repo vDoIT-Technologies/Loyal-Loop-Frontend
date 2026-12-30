@@ -8,7 +8,11 @@ import { Skeleton } from "@/components/ui/misc";
 import { errMsg } from "@/lib/errors";
 import { InboxList } from "./DevInbox";
 
-/** Floating dev inbox: shows recent WhatsApp/email messages logged in dev; auto-hides in production (404). */
+/**
+ * Floating dev inbox: shows recent WhatsApp/email messages logged in dev; auto-hides in production (404).
+ * Also hidden while the owner's "Ask LoyalLoop" panel is open (it sets data-ask-open on <body>), so it
+ * doesn't cover the chat's Send button.
+ */
 export function DevDock() {
   const [open, setOpen] = useState(false);
   const { data, isLoading, isError, error, refetch } = useDevInbox();
@@ -18,7 +22,7 @@ export function DevDock() {
   }
 
   return (
-    <div className="fixed right-4 bottom-4 z-50 print:hidden">
+    <div className="fixed right-4 bottom-4 z-50 print:hidden in-data-ask-open:hidden">
       {open && (
         <div className="mb-3 flex h-[70dvh] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border bg-card shadow-2xl">
           <div className="flex items-center gap-2 bg-[#075e54] px-4 py-3 text-white">

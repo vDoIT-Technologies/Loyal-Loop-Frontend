@@ -11,6 +11,7 @@ import { audit, paginate, ruleOf, shopOf, toShop, toUser } from "./services/comm
 import * as auth from "./services/auth";
 import * as points from "./services/points";
 import * as campaigns from "./services/campaigns";
+import * as chat from "./services/chat";
 import * as billing from "./services/billing";
 import * as reports from "./services/reports";
 import * as messaging from "./services/messaging";
@@ -126,6 +127,7 @@ r.post("/campaigns/estimate", [...OWNER], campaigns.estimate);
 r.post("/campaigns", [...OWNER], campaigns.create);
 r.post("/campaigns/:id/retry", [...OWNER], campaigns.retry);
 r.post("/ai/campaign-writer", [...OWNER], campaigns.aiWriter);
+r.post("/ai/chat", [...OWNER], chat.chat);
 
 // ── wallet, billing, webhooks ──
 r.get("/wallet", [...OWNER], billing.wallet);
