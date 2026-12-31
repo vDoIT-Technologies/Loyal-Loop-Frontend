@@ -1,9 +1,9 @@
 import { useDeferredValue, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Search, UserPlus, BellOff } from "lucide-react";
+import { Search, UserPlus, BellOff, Download, Lock } from "lucide-react";
 import { toast } from "sonner";
-import { useAdjust, useEnrol, useMember, useMembers, useSegments } from "@/api/hooks";
+import { useAdjust, useEnrol, useExportMembersCsv, useMember, useMembers, useSegments, useShop } from "@/api/hooks";
 import { adjustPointsSchema, enrolMemberSchema, type AdjustPointsForm, type EnrolMemberForm, type LedgerType } from "@/api/types";
 import { PageHeader } from "@/components/layout/Brand";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, Field, Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatDate, formatPaise, istToday } from "@/lib/utils";
+import { downloadTextFile, formatDate, formatPaise, istToday } from "@/lib/utils";
 import { formatPhone, maskPhone, toE164 } from "@/lib/phone";
 import { applyFieldErrors, errMsg, isNotImplementedError, toastError } from "@/lib/errors";
 import { Pagination } from "@/components/ui/pagination";
@@ -130,11 +130,42 @@ export default function Customers() {
   const { data: res, isLoading, isPlaceholderData, error } = useMembers(dq, seg, page);
   const data = res?.items;
   const segs = useSegments();
+  const { data: shop } = useShop();
+  const exportCsv = useExportMembersCsv();
+  const csvLocked = shop?.plan === "basic";
   const [open, setOpen] = useState<string | null>(null); const [enrol, setEnrol] = useState(false);
+
+  const onExport = () => {
+    exportCsv.mutate(undefined, {
+      onSuccess: (csv) => {
+        downloadTextFile(`loyalloop-members-${shop?.slug ?? "export"}.csv`, csv);
+        toast.success("Members CSV exported");
+      },
+      onError: toastError,
+    });
+  };
 
   return (
     <>
-      <PageHeader title="Customers" description={res ? `${res.total} member${res.total === 1 ? "" : "s"}${dq || seg ? " match" : ""}` : "…"} actions={<Button onClick={() => setEnrol(true)}><UserPlus /> Enrol customer</Button>} />
+      <PageHeader
+        title="Customers"
+        description={res ? `${res.total} member${res.total === 1 ? "" : "s"}${dq || seg ? " match" : ""}` : "…"}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={exportCsv.isPending || csvLocked}
+              title={csvLocked ? "CSV export requires Growth or Multi-outlet plan" : "Download members CSV"}
+              onClick={onExport}
+            >
+              {csvLocked ? <Lock aria-hidden="true" /> : <Download aria-hidden="true" />}
+              {exportCsv.isPending ? "Exporting…" : csvLocked ? "Export CSV (Growth+)" : "Export CSV"}
+            </Button>
+            <Button onClick={() => setEnrol(true)}><UserPlus /> Enrol customer</Button>
+          </>
+        }
+      />
       <Card>
         <CardContent className="space-y-4 pt-5">
           <div className="flex flex-wrap gap-2">

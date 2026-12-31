@@ -1,8 +1,8 @@
 /** Dashboard (IST day buckets) + CSV export. */
-import type { DashboardStats } from "@/api/types";
+import type { DashboardStats, WeeklySummarySubscriptionView } from "@/api/types";
 import { t } from "../db/store";
 import { DAY } from "../db/util";
-import { Raw, type Ctx } from "../router";
+import { fail, Raw, type Ctx } from "../router";
 import { audit, istDayKey, shopOf, toMemberRow } from "./common";
 import { tick } from "./campaigns";
 
@@ -38,10 +38,47 @@ export function dashboard(c: Ctx): DashboardStats {
 
 export function membersCsv(c: Ctx) {
   const s = shopOf(c);
+  if (s.plan === "basic") fail(403, "plan_limit", "CSV export is available on Growth and Multi-outlet plans");
   audit(c, "export.members", "membership", "*", null, { format: "csv" });
   const rows = t().memberships.filter((m) => m.shop_id === s.id).map(toMemberRow);
-  const csv = ["name,phone_e164,points_balance,visits,total_spent_inr,last_visit_at,whatsapp_opt_in,consent_source",
-    ...rows.map((r) => [JSON.stringify(r.customer.name ?? ""), r.customer.phone_e164, r.points_balance, r.visits, (r.total_spent_paise / 100).toFixed(2),
-      r.last_visit_at ?? "", r.whatsapp_opt_in && !r.opted_out_at, r.consent_source ?? ""].join(","))].join("\n");
-  return new Raw(csv, "text/csv; charset=utf-8");
+  const csv = [
+    "name,phone_e164,points_balance,visits,total_spent_inr,last_visit_at,whatsapp_opt_in,consent_source",
+    ...rows.map((r) =>
+      [
+        JSON.stringify(r.customer.name ?? ""),
+        r.customer.phone_e164,
+        r.points_balance,
+        r.visits,
+        (r.total_spent_paise / 100).toFixed(2),
+        r.last_visit_at ?? "",
+        r.whatsapp_opt_in && !r.opted_out_at,
+        r.consent_source ?? "",
+      ].join(","),
+    ),
+  ].join("\n");
+  return new Raw(`\uFEFF${csv}`, "text/csv; charset=utf-8");
+}
+
+export function getWeeklySummarySubscription(c: Ctx): WeeklySummarySubscriptionView {
+  const u = t().users.find((x) => x.id === c.claims!.sub) ?? fail(404, "not_found", "User not found");
+  return { ok: true, subscribed: u!.weekly_summary_subscribed !== false };
+}
+
+export function updateWeeklySummarySubscription(c: Ctx): WeeklySummarySubscriptionView {
+  if (typeof c.body?.subscribed !== "boolean") {
+    fail(400, "validation_failed", "subscribed must be true or false");
+  }
+  const u = t().users.find((x) => x.id === c.claims!.sub) ?? fail(404, "not_found", "User not found");
+  const subscribed = Boolean(c.body.subscribed);
+  const before = { weekly_summary_subscribed: u!.weekly_summary_subscribed !== false };
+  u!.weekly_summary_subscribed = subscribed;
+  audit(
+    c,
+    subscribed ? "weekly_summary.subscribe" : "weekly_summary.unsubscribe",
+    "user",
+    u!.id,
+    before,
+    { weekly_summary_subscribed: subscribed },
+  );
+  return { ok: true, subscribed };
 }

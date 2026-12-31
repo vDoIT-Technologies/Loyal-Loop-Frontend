@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import { toE164 } from "@/lib/phone";
-import { istToday } from "@/lib/utils";
+import { istToday, rupeesToPaise } from "@/lib/utils";
 import type {
   AuditLogRow, CampaignRow, CustomerRow, InvoiceRow, LoyaltyRuleRow, MembershipRow, MessageLogRow, OutletRow, PaymentOrderRow, PlanRow,
   PlatformPricingRow, PointsLedgerRow, RedemptionRow, RewardRow, SegmentKey, ShopRow, SubscriptionRow, UserRole, UserRow,
@@ -79,8 +79,10 @@ export interface CustomerMembershipView {
   ledger: PointsLedger[];
 }
 
-export interface WalletView { balance_paise: number; pricing: PlatformPricing } // transactions: GET /wallet/transactions (paged)
+export interface WalletView { balance_paise: number; low_balance: boolean; pricing: PlatformPricing } // transactions: GET /wallet/transactions (paged)
+export interface WeeklySummarySubscriptionView { ok: boolean; subscribed: boolean }
 export interface SubscriptionView { subscription: Subscription; plan: Plan; shop_status: ShopRow["status"]; trial_ends_at: string; invoices: Invoice[]; outlets: number }
+export interface SubscriptionCheckout { subscription_id: string; short_url: string; key_id: string; plan: Plan["code"]; quantity: number; amount_paise: number; gst_paise: number; total_paise: number; currency: "INR"; status: "pending" }
 export interface TopupOrder { order_id: string; razorpay_order_id: string; amount_paise: number; currency: "INR"; key_id: string }
 
 export interface EarnResult { ledger: PointsLedger; membership: MemberRow; enrolled: boolean; message_id: string | null; duplicate: boolean }
@@ -235,17 +237,160 @@ export const templateStatusSchema = z.enum(["approved", "pending", "rejected"]);
 export const updateTemplateStatusSchema = z.object({
   status: templateStatusSchema,
 });
+/** Twilio's id for the template; empty clears it. */
+export const templateContentSidSchema = z
+  .string()
+  .trim()
+  .regex(/^(HX[0-9a-fA-F]{32})?$/, "Must be HX followed by 32 letters or numbers from Twilio")
+  .transform((v) => v || null);
 export type UpdateTemplateStatusForm = z.input<typeof updateTemplateStatusSchema>;
 
-export const campaignSchema = z.object({
-  name: z.string().min(2),
-  segment_key: z.enum(["all", "not_visited_30d", "birthday_this_week", "top_customers", "new_this_month", "points_expiring"]),
-  template_id: z.string().min(1),
-  offer: z.string().min(2, "Describe the offer"),
-  schedule: z.enum(["now", "later"]),
-  scheduled_at: z.string().optional(),
+export const adminUpdateShopSchema = z
+  .object({
+    status: z.enum(["active", "suspended"]).optional(),
+    ai_enabled: z.boolean().optional(),
+  })
+  .refine((v) => v.status !== undefined || v.ai_enabled !== undefined, "Send status or ai_enabled");
+export type AdminUpdateShopInput = z.infer<typeof adminUpdateShopSchema>;
+
+const nonNegativeRupees = z
+  .string()
+  .trim()
+  .refine((v) => {
+    const p = rupeesToPaise(v);
+    return Number.isInteger(p) && p >= 0 && p <= 100_000_00;
+  }, "Enter a valid amount in ₹ (e.g. 0.20 or 299)");
+
+export const adminMessagePricingFormSchema = z.object({
+  utility_rupees: nonNegativeRupees,
+  marketing_rupees: nonNegativeRupees,
+  authentication_rupees: nonNegativeRupees,
 });
-export type CampaignForm = z.infer<typeof campaignSchema>;
+export type AdminMessagePricingForm = z.input<typeof adminMessagePricingFormSchema>;
+
+export const adminPlanFormRowSchema = z.object({
+  code: z.enum(["basic", "growth", "multi_outlet"]),
+  name: z.string().trim().min(1, "Plan name is required"),
+  price_rupees: nonNegativeRupees,
+  max_outlets: z.coerce
+    .number({ error: "Enter a whole number" })
+    .int("Max outlets must be a whole number")
+    .min(1, "At least 1 outlet is required"),
+  active: z.boolean(),
+});
+
+export const adminPlansFormSchema = z.object({
+  plans: z.array(adminPlanFormRowSchema).min(1, "At least one plan is required"),
+});
+export type AdminPlansForm = z.input<typeof adminPlansFormSchema>;
+
+const hasAnyDefinedField = (obj: Record<string, unknown>) =>
+  Object.values(obj).some((value) => value !== undefined);
+
+export const adminUpdatePricingPayloadSchema = z
+  .object({
+    pricing: z
+      .object({
+        utility_paise: z.number().int().min(0).optional(),
+        marketing_paise: z.number().int().min(0).optional(),
+        authentication_paise: z.number().int().min(0).optional(),
+      })
+      .optional(),
+    plans: z
+      .array(
+        z.object({
+          code: z.enum(["basic", "growth", "multi_outlet"]),
+          name: z.string().trim().min(1).optional(),
+          price_paise: z.number().int().min(0).optional(),
+          max_outlets: z.number().int().min(1).optional(),
+          features: z.array(z.string()).optional(),
+          active: z.boolean().optional(),
+        }),
+      )
+      .optional(),
+  })
+  .refine(
+    (body) =>
+      hasAnyDefinedField(body.pricing ?? {}) ||
+      (body.plans ?? []).some(({ code: _code, ...fields }) => hasAnyDefinedField(fields)),
+    "Send at least one price or plan field to change",
+  );
+export type AdminUpdatePricingPayload = z.infer<typeof adminUpdatePricingPayloadSchema>;
+
+export const SEGMENT_KEYS = [
+  "all",
+  "not_visited_30d",
+  "birthday_this_week",
+  "top_customers",
+  "new_this_month",
+  "points_expiring",
+] as const;
+
+export const MAX_CAMPAIGN_SCHEDULE_DAYS = 30;
+export const AI_GOAL_MAX_LENGTH = 300;
+
+export const estimateCampaignSchema = z.object({
+  segment_key: z.enum(SEGMENT_KEYS),
+});
+
+export const aiWriterInputSchema = z.object({
+  segment_key: z.enum(SEGMENT_KEYS),
+  goal: z.string().trim().max(AI_GOAL_MAX_LENGTH, "Goal must be at most 300 characters").optional(),
+});
+
+export const auditLogsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+export type AuditLogsQuery = z.infer<typeof auditLogsQuerySchema>;
+
+export const campaignSchema = z
+  .object({
+    name: z.string().trim().min(2, "Campaign name must be at least 2 characters"),
+    segment_key: z.enum(SEGMENT_KEYS),
+    template_id: z.string().trim().min(1, "Pick an approved marketing template"),
+    offer: z.string().trim().min(2, "Describe the offer (at least 2 characters)"),
+    schedule: z.enum(["now", "later"]),
+    scheduled_at: z.string().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.schedule !== "later") return;
+    const raw = v.scheduled_at?.trim() ?? "";
+    if (!raw) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: "Pick a date and time to schedule",
+      });
+      return;
+    }
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: "Enter a valid date and time",
+      });
+      return;
+    }
+    const diffMs = dt.getTime() - Date.now();
+    if (diffMs <= 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: "Scheduled time must be in the future",
+      });
+      return;
+    }
+    if (diffMs > MAX_CAMPAIGN_SCHEDULE_DAYS * 24 * 60 * 60 * 1000) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scheduled_at"],
+        message: `Scheduled time can be at most ${MAX_CAMPAIGN_SCHEDULE_DAYS} days ahead`,
+      });
+    }
+  });
+export type CampaignForm = z.input<typeof campaignSchema>;
 
 export const joinSchema = z.object({
   phone,
@@ -255,6 +400,60 @@ export const joinSchema = z.object({
   consent: z.literal(true, { error: "Please agree to receive WhatsApp updates" }),
 });
 export type JoinForm = z.input<typeof joinSchema>;
+
+export const MIN_WALLET_TOPUP_PAISE = 10_000;
+export const MAX_WALLET_TOPUP_PAISE = 50_000_000; // ₹5,00,000
+
+export const walletTopupFormSchema = z.object({
+  amount: z
+    .string()
+    .trim()
+    .min(1, "Enter a top-up amount in ₹")
+    .refine(
+      (v) => /^\d+(\.\d{1,2})?$/.test(v),
+      "Enter a valid amount in ₹ (e.g. 500 or 500.50)",
+    )
+    .refine((v) => {
+      const paise = rupeesToPaise(v);
+      return Number.isSafeInteger(paise) && paise >= MIN_WALLET_TOPUP_PAISE;
+    }, "Minimum top-up is ₹100")
+    .refine((v) => {
+      const paise = rupeesToPaise(v);
+      return Number.isSafeInteger(paise) && paise <= MAX_WALLET_TOPUP_PAISE;
+    }, "Maximum top-up is ₹5,00,000"),
+});
+export type WalletTopupForm = z.input<typeof walletTopupFormSchema>;
+
+export const walletTopupPayloadSchema = z.object({
+  amount_paise: z
+    .number()
+    .int()
+    .min(MIN_WALLET_TOPUP_PAISE, "Minimum top-up is ₹100")
+    .max(MAX_WALLET_TOPUP_PAISE, "Maximum top-up is ₹5,00,000"),
+});
+
+export const devInboundFormSchema = z.object({
+  from: phone,
+  text: z.string().trim().min(1, "Enter a message reply (e.g. STOP)"),
+  shop_id: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || z.string().uuid().safeParse(v).success, "Enter a valid shop ID (UUID)")
+    .optional(),
+});
+export type DevInboundForm = z.input<typeof devInboundFormSchema>;
+
+export const devInboundPayloadSchema = z.object({
+  from: z.string().regex(/^\+[1-9]\d{9,14}$/, "Phone must be in E.164 format (e.g. +919876543210)"),
+  text: z.string().trim().min(1, "Message text is required"),
+  shop_id: z.string().uuid().optional(),
+});
+export type DevInboundPayload = z.infer<typeof devInboundPayloadSchema>;
+
+export const weeklySummarySubscriptionSchema = z.object({
+  subscribed: z.boolean(),
+});
+export type WeeklySummarySubscriptionPayload = z.infer<typeof weeklySummarySubscriptionSchema>;
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) {

@@ -34,7 +34,7 @@ export interface ShopRow {
 export interface OutletRow { id: string; shop_id: string; name: string; address: string; created_at: string }
 export interface UserRow {
   id: string; shop_id: string | null; outlet_id: string | null; name: string; email: string; password_hash: string | null; google_sub: string | null;
-  role: UserRole; active: boolean; invite_token_hash: string | null; invite_expires_at: string | null; last_login_at: string | null; created_at: string;
+  role: UserRole; active: boolean; weekly_summary_subscribed?: boolean; invite_token_hash: string | null; invite_expires_at: string | null; last_login_at: string | null; created_at: string;
 }
 export interface RefreshTokenRow {
   id: string; user_id: string; token_hash: string; family_id: string; expires_at: string; revoked_at: string | null; ip: string | null; user_agent: string | null; created_at: string;
@@ -62,7 +62,7 @@ export interface RedemptionRow {
 }
 export interface WhatsAppTemplateRow {
   id: string; name: string; category: TemplateCategory; language: string; body: string; variables: string[]; status: TemplateStatus;
-  meta_template_id: string | null; updated_at: string;
+  meta_template_id: string | null; twilio_content_sid?: string | null; updated_at: string;
 }
 export interface CampaignRow {
   id: string; shop_id: string; name: string; segment_key: SegmentKey; template_id: string; variables: Record<string, string>; scheduled_at: string | null;
@@ -93,7 +93,7 @@ export interface InvoiceRow {
   razorpay_payment_id: string | null; pdf_key: string | null; created_at: string;
 }
 export interface AuditLogRow {
-  id: number; shop_id: string | null; user_id: string | null; user_name: string; action: string; entity: string; entity_id: string;
+  id: string | number; shop_id: string | null; user_id: string | null; user_name: string; action: string; entity: string; entity_id: string;
   before: unknown; after: unknown; ip: string | null; request_id: string | null; created_at: string;
 }
 

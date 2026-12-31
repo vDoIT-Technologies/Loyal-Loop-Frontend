@@ -11,6 +11,7 @@ import { audit, paginate, ruleOf, shopOf, toShop, toUser } from "./services/comm
 import * as auth from "./services/auth";
 import * as points from "./services/points";
 import * as campaigns from "./services/campaigns";
+import * as chat from "./services/chat";
 import * as billing from "./services/billing";
 import * as reports from "./services/reports";
 import * as messaging from "./services/messaging";
@@ -126,6 +127,7 @@ r.post("/campaigns/estimate", [...OWNER], campaigns.estimate);
 r.post("/campaigns", [...OWNER], campaigns.create);
 r.post("/campaigns/:id/retry", [...OWNER], campaigns.retry);
 r.post("/ai/campaign-writer", [...OWNER], campaigns.aiWriter);
+r.post("/ai/chat", [...OWNER], chat.chat);
 
 // ── wallet, billing, webhooks ──
 r.get("/wallet", [...OWNER], billing.wallet);
@@ -135,6 +137,34 @@ r.post("/webhooks/razorpay", "public", billing.razorpayWebhook);
 r.get("/plans", "public", () => t().plans.filter((p) => p.active));
 r.get("/subscription", [...OWNER], billing.subscription);
 r.post("/subscription/change", [...OWNER], billing.changePlan);
+
+/** Shared mock WhatsApp STOP opt-out helper reused by /webhooks/whatsapp and /dev/inbound (BE-054). */
+function applyMockInboundStop(from: string, text: unknown, shopId?: string | null) {
+  const tb = t();
+  if (String(text ?? "").trim().toUpperCase() !== "STOP") {
+    return { ok: true as const, action: "ignored" as const, opted_out: null };
+  }
+  if (shopId) {
+    const shop = tb.shops.find((s) => s.id === shopId);
+    if (!shop) fail(404, "not_found", "Shop not found");
+  }
+  const cust = tb.customers.find((x) => x.phone_e164 === from);
+  if (!cust) {
+    return { ok: true as const, action: "stop" as const, opted_out: 0 };
+  }
+  const now = nowIso();
+  const ms = tb.memberships.filter(
+    (m) =>
+      m.customer_id === cust.id &&
+      (!shopId || m.shop_id === shopId) &&
+      (m.whatsapp_opt_in || !m.opted_out_at),
+  );
+  ms.forEach((m) => {
+    m.whatsapp_opt_in = false;
+    m.opted_out_at = now;
+  });
+  return { ok: true as const, action: "stop" as const, opted_out: ms.length };
+}
 
 /** POST /webhooks/whatsapp — Meta status updates (by provider_message_id) and inbound replies ("STOP" opts out). */
 r.post("/webhooks/whatsapp", "public", (c) => {
@@ -147,19 +177,24 @@ r.post("/webhooks/whatsapp", "public", (c) => {
     const m = tb.message_logs.find((x) => x.provider_message_id === c.body.provider_message_id) ?? fail(404, "not_found", "Unknown message");
     m!.status = c.body.status; m!.updated_at = nowIso(); return { ok: true };
   }
-  const cust = tb.customers.find((x) => x.phone_e164 === c.body.from) ?? fail(404, "not_found", "Unknown number");
-  if (String(c.body.text ?? "").trim().toUpperCase() === "STOP") {
-    const ms = tb.memberships.filter((m) => m.customer_id === cust!.id && (!c.body.shop_id || m.shop_id === c.body.shop_id));
-    ms.forEach((m) => { m.whatsapp_opt_in = false; m.opted_out_at = nowIso(); });
-    return { opted_out: ms.length };
-  }
-  return { ignored: true };
+  t().customers.find((x) => x.phone_e164 === c.body.from) ?? fail(404, "not_found", "Unknown number");
+  const res = applyMockInboundStop(String(c.body.from), c.body.text, c.body.shop_id ?? null);
+  return res.action === "stop" ? { opted_out: res.opted_out } : { ignored: true };
 });
 
 // ── reports & logs ──
 r.get("/reports/dashboard", [...OWNER], reports.dashboard);
 r.get("/reports/members.csv", [...OWNER], reports.membersCsv);
-r.get("/audit-logs", [...OWNER], (c) => paginate(c, t().audit_logs.filter((a) => a.shop_id === shopOf(c).id).sort((a, b) => b.id - a.id)));
+r.get("/reports/weekly-summary/subscription", [...OWNER], reports.getWeeklySummarySubscription);
+r.patch("/reports/weekly-summary/subscription", [...OWNER], reports.updateWeeklySummarySubscription);
+r.get("/audit-logs", [...OWNER], (c) => {
+  const shopId = shopOf(c).id;
+  const rows = t()
+    .audit_logs.filter((a) => a.shop_id === shopId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true }))
+    .slice(0, 200);
+  return paginate(c, rows);
+});
 r.get("/messages", [...OWNER], (c) => paginate(c, t().message_logs.filter((m) => m.shop_id === shopOf(c).id).sort((a, b) => b.created_at.localeCompare(a.created_at))));
 
 // ── public + customer portal ──
@@ -224,9 +259,33 @@ r.get("/admin/stats", [...ADMIN], () => {
 });
 r.patch("/admin/shops/:id", [...ADMIN], (c) => {
   const s = t().shops.find((x) => x.id === c.params.id) ?? fail(404, "not_found", "Shop not found");
+  const statusIn = c.body.status;
+  const aiIn = c.body.ai_enabled;
+  if (statusIn === undefined && aiIn === undefined) fail(400, "validation_failed", "Send status or ai_enabled");
+  if (statusIn !== undefined && statusIn !== "active" && statusIn !== "suspended") fail(400, "validation_failed", "Status must be active or suspended");
+  if (aiIn !== undefined && typeof aiIn !== "boolean") fail(400, "validation_failed", "ai_enabled must be boolean");
+
+  const tb = t();
   const before = { status: s!.status, ai_enabled: s!.ai_enabled };
-  if (c.body.status) s!.status = c.body.status;
-  if ("ai_enabled" in c.body) s!.ai_enabled = !!c.body.ai_enabled;
+  if (statusIn === "suspended") {
+    s!.status = "suspended";
+  } else if (statusIn === "active" && s!.status === "suspended") {
+    const suspAudit = [...tb.audit_logs].reverse().find(
+      (a) =>
+        a.shop_id === s!.id &&
+        a.action === "admin.shop.update" &&
+        (a.after as { status?: string } | null)?.status === "suspended" &&
+        (a.before as { status?: string } | null)?.status !== "suspended",
+    );
+    const recorded = (suspAudit?.before as { status?: string } | null)?.status;
+    if (recorded === "trial" || recorded === "active" || recorded === "past_due") {
+      s!.status = recorded;
+    } else {
+      const sub = tb.subscriptions.find((x) => x.shop_id === s!.id);
+      s!.status = sub?.status === "active" ? "active" : s!.trial_ends_at > nowIso() ? "trial" : "past_due";
+    }
+  }
+  if (aiIn !== undefined) s!.ai_enabled = aiIn;
   s!.updated_at = nowIso();
   audit(c, "admin.shop.update", "shop", s!.id, before, { status: s!.status, ai_enabled: s!.ai_enabled }, s!.id);
   return toShop(s!);
@@ -234,26 +293,67 @@ r.patch("/admin/shops/:id", [...ADMIN], (c) => {
 r.get("/admin/pricing", [...ADMIN], () => ({ pricing: t().platform_pricing[0], plans: t().plans }));
 r.put("/admin/pricing", [...ADMIN], (c) => {
   const tb = t(); const p = tb.platform_pricing[0];
+  const hasPriceChange = ["utility_paise", "marketing_paise", "authentication_paise"].some((k) => c.body.pricing?.[k] !== undefined);
+  const planUpdates: Array<{
+    code?: string;
+    name?: string;
+    price_paise?: number;
+    max_outlets?: number;
+    features?: string[];
+    active?: boolean;
+  }> = Array.isArray(c.body.plans) ? c.body.plans : [];
+  const hasPlanChange = planUpdates.some(
+    (np) => np && typeof np === "object" && Object.entries(np).some(([k, v]) => k !== "code" && v !== undefined),
+  );
+  if (!hasPriceChange && !hasPlanChange) fail(400, "validation_failed", "Send at least one price or plan field to change");
+
   for (const k of ["utility_paise", "marketing_paise", "authentication_paise"] as const) if (c.body.pricing?.[k] !== undefined) {
-    const v = Number(c.body.pricing[k]); if (!Number.isInteger(v) || v < 0) fail(400, "bad_price", `${k} must be integer paise`); p[k] = v;
+    const v = c.body.pricing[k]; if (typeof v !== "number" || !Number.isInteger(v) || v < 0) fail(400, "validation_failed", `${k} must be integer paise >= 0`); p[k] = v;
   }
   p.updated_at = nowIso();
-  if (Array.isArray(c.body.plans)) for (const np of c.body.plans) { const row = tb.plans.find((x) => x.code === np.code); if (row) Object.assign(row, { name: np.name ?? row.name, price_paise: Number(np.price_paise ?? row.price_paise), max_outlets: Number(np.max_outlets ?? row.max_outlets), features: np.features ?? row.features, active: np.active ?? row.active }); }
+  for (const np of planUpdates) {
+    const row = tb.plans.find((x) => x.code === np.code) ?? fail(400, "validation_failed", `Unknown plan ${np?.code}`);
+    if (np.price_paise !== undefined && (typeof np.price_paise !== "number" || !Number.isInteger(np.price_paise) || np.price_paise < 0)) fail(400, "validation_failed", "price_paise must be integer >= 0");
+    if (np.max_outlets !== undefined && (typeof np.max_outlets !== "number" || !Number.isInteger(np.max_outlets) || np.max_outlets < 1)) fail(400, "validation_failed", "max_outlets must be integer >= 1");
+    if (np.name !== undefined && !String(np.name).trim()) fail(400, "validation_failed", "Plan name cannot be empty");
+    Object.assign(row!, {
+      name: np.name !== undefined ? String(np.name).trim() : row!.name,
+      price_paise: np.price_paise ?? row!.price_paise,
+      max_outlets: np.max_outlets ?? row!.max_outlets,
+      features: np.features ?? row!.features,
+      active: np.active !== undefined ? !!np.active : row!.active,
+    });
+  }
   audit(c, "admin.pricing.update", "platform_pricing", "1", null, { pricing: p }, null);
   return { pricing: p, plans: tb.plans };
 });
 r.patch("/admin/templates/:id", [...ADMIN], (c) => {
   const tpl = t().whatsapp_templates.find((x) => x.id === c.params.id) ?? fail(404, "not_found", "Template not found");
-  if (!["approved", "pending", "rejected"].includes(c.body.status)) fail(400, "bad_status", "Invalid status");
-  tpl!.status = c.body.status as TemplateStatus; tpl!.updated_at = nowIso(); return tpl;
+  if (c.body.status === undefined && c.body.twilio_content_sid === undefined) fail(400, "validation_failed", "Send status or twilio_content_sid");
+  if (c.body.status !== undefined) {
+    if (!["approved", "pending", "rejected"].includes(c.body.status)) fail(400, "bad_status", "Invalid status");
+    tpl!.status = c.body.status as TemplateStatus;
+  }
+  if (c.body.twilio_content_sid !== undefined) tpl!.twilio_content_sid = c.body.twilio_content_sid;
+  tpl!.updated_at = nowIso(); return tpl;
 });
 
-// ── dev tools (mock only: what the worker / Meta would trigger) ──
+// ── dev tools (BE-054) ──
 r.get("/dev/inbox", "public", () => {
   const tb = t();
-  return [...tb.message_logs].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100)
+  return [...tb.message_logs]
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+    .slice(0, 100)
     .map((m) => ({ ...m, shop_name: tb.shops.find((s) => s.id === m.shop_id)?.name ?? "LoyalLoop" }));
 });
-r.post("/dev/jobs/expire-points", "public", points.runExpiryJob);
-r.post("/dev/jobs/birthdays", "public", points.runBirthdayJob);
+r.post("/dev/inbound", "public", (c) => {
+  const from = String(c.body?.from ?? "").trim();
+  const text = String(c.body?.text ?? "");
+  const shopId = c.body?.shop_id ? String(c.body.shop_id).trim() : null;
+  if (!/^\+\d{10,15}$/.test(from)) fail(400, "validation_failed", "Phone must be in E.164 format (e.g. +919876543210)");
+  if (!text.trim()) fail(400, "validation_failed", "Message text is required");
+  return applyMockInboundStop(from, text, shopId);
+});
+r.post("/dev/jobs/expire-points", "public", () => ({ ok: true, ...points.runExpiryJob() }));
+r.post("/dev/jobs/birthdays", "public", () => ({ ok: true, ...points.runBirthdayJob() }));
 r.post("/dev/reset", "public", () => { resetDb(); return { ok: true }; });

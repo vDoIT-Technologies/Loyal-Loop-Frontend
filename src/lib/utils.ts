@@ -36,8 +36,22 @@ export function istToday(): string {
   return new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 }
 
+/** True during 21:00–09:00 Asia/Kolkata (IST) quiet hours. */
+export function isQuietHoursIst(date = new Date()): boolean {
+  const istHour = new Date(date.getTime() + 330 * 60_000).getUTCHours();
+  return istHour >= 21 || istHour < 9;
+}
+
 export function uuid() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** Triggers a client-side file download from a text payload (e.g. streamed CSV). */
+export function downloadTextFile(filename: string, text: string, mimeType = "text/csv;charset=utf-8") {
+  const url = URL.createObjectURL(new Blob([text], { type: mimeType }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  a.click();
+  URL.revokeObjectURL(url);
 }
